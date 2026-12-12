@@ -30,7 +30,8 @@ def _duplicate(stroke, other):
     p, q = stroke.points, other.points
     if len(p) > len(q) or (len(p) == len(q) and stroke.index < other.index):
         return False
-    radius = max(1.6, 0.7 * (stroke.width + other.width))
+    widths = stroke.width + other.width
+    radius = max(2.5, 1.5 * widths)
     low, high = p.min(axis=0) - radius, p.max(axis=0) + radius
     local = np.flatnonzero(np.all((q >= low) & (q <= high), axis=1))
     if len(local) < 2:
@@ -38,7 +39,16 @@ def _duplicate(stroke, other):
     dsq = np.sum((p[:, None] - q[local]) ** 2, axis=2)
     nearest = local[dsq.argmin(axis=1)]
     parallel = np.abs(np.sum(stroke.directions() * other.directions()[nearest], axis=1))
-    return np.mean((dsq.min(axis=1) <= radius**2) & (parallel > 0.9)) >= 0.85
+    distance = np.sqrt(dsq.min(axis=1))
+    if np.mean((distance <= max(1.6, 0.7 * widths)) & (parallel > 0.9)) >= 0.85:
+        return True
+    # A second pen pass can leave a narrow white channel. Require a
+    # substantial run along the longer curve, not just two close endpoints.
+    return (
+        8 <= len(p) <= len(q) * 0.6
+        and np.ptp(nearest) >= len(p) * 0.65
+        and np.mean((distance <= radius) & (parallel > 0.83)) >= 0.70
+    )
 
 
 def _gap(stroke, others, reverse, gap):
@@ -115,7 +125,7 @@ def inspect_strokes(events, names, gap, radius):
         near = [strokes[i] for i in sorted(ids)]
         index = stroke.index
         points = stroke.points
-        if len(points) <= max(32, stroke.width * 12):
+        if len(points) <= max(48, stroke.width * 16):
             match = next(
                 (
                     other
@@ -131,7 +141,6 @@ def inspect_strokes(events, names, gap, radius):
                     "stroke": index,
                     "other": match.index,
                 }
-                continue
         shake = _shake(points, radius)
         if shake is not None:
             yield {"kind": "jitter", "at": shake.tolist(), "stroke": index}

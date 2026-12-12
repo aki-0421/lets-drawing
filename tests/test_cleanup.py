@@ -75,3 +75,17 @@ def test_cleanup_stabilizes_shaky_line_keeps_pressure_and_pen_order(tmp_path):
     assert len(clean.events) == 2
     assert clean.events[-1]["pressure"] == [0.1, 1, 0.1]
     assert "C" in clean.events[-1]["path"]
+
+
+def test_detect_offset_echo_but_not_crossing_or_adjacent_tip(tmp_path):
+    art = Drawing(180, 130)
+    pen = art.layer("線")
+    pen.stroke("M10 48 Q90 20 170 48", "#321", 2)
+    pen.stroke("M68 40 Q90 38 108 40", "#321", 2)
+    pen.stroke("M87 19V62", "#321", 2)
+    pen.stroke("M171 48L178 50", "#321", 2)
+    pen.stroke("M70 55H103", "#321", 2)
+    matches = [
+        i["stroke"] for i in run(art, tmp_path)["issues"] if i["kind"] == "duplicate"
+    ]
+    assert matches == [2]
