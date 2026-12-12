@@ -153,6 +153,19 @@ def test_junction_landmarks_are_clear_even_in_an_isolated_crop(
             np.linalg.norm(np.subtract(page["points"][str(i)], hit["at"])) > 5
             for i in row["points"]
         )
+    sparse = suggest("--step", "30")
+    for key in hit["lines"]:
+        row = sparse["lines"][key]
+        # The terminating arm and each visible side of a crossing must
+        # still supply a direction when only the chord endpoints are kept.
+        arms = 1 if not through and key == hit["lines"][0] else 2
+        assert len(row["points"]) >= 2 * arms
+        distances = [
+            np.linalg.norm(np.subtract(sparse["points"][str(i)], hit["at"]))
+            for i in row["points"]
+        ]
+        assert min(distances) > 5
+        assert sum(d < 7 for d in distances) >= arms
     selected = suggest("--line", hit["lines"][0], "--crop", "57", "37", "7", "7")
     assert not selected["points"]
     assert selected["lines"][hit["lines"][0]]["partial"]

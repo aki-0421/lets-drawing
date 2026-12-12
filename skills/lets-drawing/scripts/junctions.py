@@ -77,6 +77,13 @@ CLEARANCE = 5.0
 MIXED_RADIUS = 3.0
 
 
+def clear_mask(points, centers, radius):
+    keep = np.ones(len(points), dtype=bool)
+    for center in centers:
+        keep &= np.linalg.norm(points - center, axis=1) > radius
+    return keep
+
+
 def continuation(c, length):
     """Continue the same cubic, limiting curvature on very short terminal spans."""
     tangent = derivative(c, 1)
@@ -173,13 +180,6 @@ class Junctions:
             if i is not None:
                 self.ends[a, i] = (b, hint, _parallel(parts[a], i, parts[b], hint))
 
-    def clear(self, points, names, radius=CLEARANCE):
-        keep = np.ones(len(points), dtype=bool)
-        for name in names:
-            for center in self.zones.get(name, ()):
-                keep &= np.linalg.norm(points - center, axis=1) > radius
-        return keep
-
     def support(self, path, names):
         """Discard mixed pixels before filtering, including on the through stroke."""
         if not any(name in self.zones for name in names):
@@ -187,7 +187,8 @@ class Junctions:
         length = np.linalg.norm(np.diff(path, axis=0), axis=1).sum()
         # Keep evidence for tiny bridges between junctions. The public page
         # always uses the full clearance, even if a bridge has no safe label.
-        keep = self.clear(path, names, min(MIXED_RADIUS, length * 0.25))
+        centers = [xy for name in names for xy in self.zones.get(name, ())]
+        keep = clear_mask(path, centers, min(MIXED_RADIUS, length * 0.25))
         for i in (0, -1):
             if self.contact(path[i], names) is None:
                 keep[i] = True

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from bezier import samples
 from drawing import Drawing
-from junctions import CLEARANCE, Junctions, overdraw, prepare
+from junctions import CLEARANCE, Junctions, clear_mask, overdraw, prepare
 from linework import continuations, detect, simplify
 from PIL import Image, ImageDraw, ImageFont
 from turns import split_runs
@@ -40,13 +40,30 @@ def candidates(alpha, box, step=5, tolerance=0.55, *, tone=None, threshold=205):
     return _page(split_runs(runs)[0], box, step, tolerance)
 
 
+def _landmarks(raw, centers, step, tolerance):
+    """Simplify each clear stretch so even a straight has two usable ends."""
+    if not centers:
+        return simplify(raw, step, tolerance)
+
+    safe = clear_mask(raw.round(3), centers, CLEARANCE)
+    edges = np.flatnonzero(np.diff(np.r_[False, safe, False]))
+    pieces = []
+    for a, b in edges.reshape(-1, 2):
+        if b - a >= 2:
+            pieces.append(simplify(raw[a:b], step, tolerance))
+    if not pieces:
+        return raw[:0]
+    p = np.concatenate(pieces)
+    return p[clear_mask(p.round(3), centers, CLEARANCE)]
+
+
 def _page(paths, box, step, tolerance, junctions=None, hits=None):
     x0, y0, x1, y1 = box
     junctions = junctions or Junctions(paths)
     coords = {}
     ids = {}
     lines = {}
-    cuts = {}
+    cuts = {k: list(v) for k, v in junctions.zones.items()}
     for hit in (hits or {}).values():
         # Keep a deliberately split corner addressable on both sections.
         if len({key.split(".")[0] for key in hit["lines"]}) > 1:
@@ -55,10 +72,7 @@ def _page(paths, box, step, tolerance, junctions=None, hits=None):
     for name, raw in paths.items():
         if np.any(raw.max(axis=0) < [x0, y0]) or np.any(raw.min(axis=0) >= [x1, y1]):
             continue
-        points = simplify(junctions.support(raw, [name]), step, tolerance)
-        points = points[junctions.clear(points.round(3), [name])]
-        for cut in cuts.get(name, ()):
-            points = points[np.linalg.norm(points.round(3) - cut, axis=1) > CLEARANCE]
+        points = _landmarks(raw, cuts.get(name), step, tolerance)
         selected = []
         for x, y in points:
             if x0 <= x < x1 and y0 <= y < y1:
