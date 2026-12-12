@@ -105,6 +105,12 @@ class Layer:
     def fill(self, path, color, **style):
         self._paint({"path": path}, color, **style)
 
+    def fill_contour(self, sides, color, **style):
+        """Fill between named strokes without inventing new edges."""
+        from overlap import boundary
+
+        self.fill(boundary(self.drawing.events, sides), color, **style)
+
     def ellipse(self, cx, cy, rx, ry, color, **style):
         self._paint({"ellipse": [cx, cy, _positive(rx), _positive(ry)]}, color, **style)
 

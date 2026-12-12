@@ -328,3 +328,31 @@ def test_loop_fails_before_writing_any_batch_output(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Stroke loop: Loop"):
         command(monkeypatch, "batch", spec, "-o", tmp_path / "reject")
     assert not (tmp_path / "reject/ink.json").exists()
+
+
+def test_fill_follows_open_arcs_without_drawing_a_loop_or_edge(tmp_path, monkeypatch):
+    from render import Renderer
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"a": "page/points.json"},
+        "stage": "strand",
+        "finish": True,
+        "defaults": {"layer": "hair"},
+        "strokes": [
+            {"id": "a", "points": [[15, 40], [60, 20], [110, 40]]},
+            {"id": "b", "points": ["@a.start", [60, 60], "@a.end"]},
+            {"id": "c", "points": [[15, 40], [80, 60], [110, 44]]},
+        ],
+    }
+    art, _ = draw_plan(plan, tmp_path)
+    flat = art.layer("flat", below=art["hair"])
+    flat.fill_contour(["a", "b"], "#ff8899")
+    path = art.events[-1]["path"]
+    assert "L" not in path and path.count("C") == 2
+    im = Renderer(art, hidden=["hair"]).advance().preview()
+    assert im.getpixel((60, 40)) == (255, 136, 153, 255)
+    assert im.getpixel((50, 15))[3] == 0
+    with pytest.raises(ValueError, match="do not meet"):
+        flat.fill_contour(["a", "c"], "#fff")

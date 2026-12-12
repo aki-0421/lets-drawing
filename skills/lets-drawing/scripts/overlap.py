@@ -109,3 +109,39 @@ def trim(art, front, spec, near=None):
     }
     front.setdefault("trims", []).append(change)
     return {key: value for key, value in change.items() if key != "pieces"}
+
+
+def boundary(events, sides):
+    """Build a fill boundary exclusively from connected, visible pen curves."""
+    marks = {e["pen_id"]: [e] for e in events if "pen_id" in e}
+    for event in events:
+        for cut in event.get("trims", []):
+            marks[cut["back"]] = cut["pieces"]
+    curves = []
+    for side in sides:
+        name, index = (side, None) if isinstance(side, str) else side
+        visible = marks[name]
+        if index is None and len(visible) != 1:
+            raise ValueError(
+                f"Select a visible segment of {name} ({len(visible)} available)"
+            )
+        c = _controls(visible[index if index is not None else 0])
+        curves.append(c)
+    if len(curves) < 2:
+        raise ValueError("Use at least two open strokes to enclose a fill")
+    # Either end can start the walk. Never silently close a gap with a chord.
+    for first in [curves[0], curves[0][::-1]]:
+        chain = [first]
+        for c in curves[1:]:
+            if np.linalg.norm(chain[-1][-1] - c[0]) < 0.003:
+                chain.append(c)
+            elif np.linalg.norm(chain[-1][-1] - c[-1]) < 0.003:
+                chain.append(c[::-1])
+            else:
+                break
+        if (
+            len(chain) == len(curves)
+            and np.linalg.norm(chain[-1][-1] - first[0]) < 0.003
+        ):
+            return path_data(np.asarray(chain)) + "Z"
+    raise ValueError("The visible boundaries do not meet. Review anchors and order")
