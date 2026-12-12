@@ -208,3 +208,23 @@ def test_later_batch_references_owner_after_folder_merge(tmp_path, plan):
         "behind",
         "ink",
     ]
+
+
+@pytest.mark.parametrize("priority", ["existing", "new"])
+def test_single_destination_matches_layer_merge_including_antialias(
+    plan, tmp_path, priority
+):
+    plan["defaults"].update(width=3.25, pressure=[0.37, 1, 0.68], opacity=0.73)
+    plan["strokes"][0]["points"] = [[11, 35], [50, 16], [117, 52]]
+    plan["strokes"][1].update(points=[[20, 60], [55, 35], [127, 16]], priority=priority)
+    plan["merges"] = [{"from": "part", "into": "ink", "priority": priority}]
+    layered, report = draw_plan(plan, tmp_path)
+    assert report["merged"]
+    plan["merges"] = []
+    plan["strokes"][1]["layer"] = "ink"
+    merged, report2 = draw_plan(plan, tmp_path, allow_merge=True)
+    assert report["merged"] == report2["merged"]
+    assert (
+        Renderer(layered).advance().preview().tobytes()
+        == Renderer(merged).advance().preview().tobytes()
+    )

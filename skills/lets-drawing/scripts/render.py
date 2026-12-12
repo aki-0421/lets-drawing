@@ -264,7 +264,28 @@ class Renderer:
                 brush(event),
             )
         else:
+            self._draw_path(layer, canvas, index, path, event)
+
+    def _draw_path(self, layer, canvas, index, path, event):
+        if "priority" not in event or "pen_id" not in event:
             canvas.drawPath(path, brush(event))
+            return
+        # Rasterize every reviewed stroke against transparent pixels first.
+        # Otherwise Skia rounds coverage differently on already painted ink.
+        _, box = self.paths[index]
+        if not box or path.isEmpty():
+            return
+        x, y, r, b = box
+        tile = skia.Surface(r - x, b - y)
+        local = tile.getCanvas()
+        local.clear(0)
+        local.translate(-x, -y)
+        local.scale(self.scale, self.scale)
+        local.drawPath(path, brush(event))
+        canvas.save()
+        canvas.resetMatrix()
+        canvas.drawImage(tile.makeImageSnapshot(), x - layer.left, y - layer.top)
+        canvas.restore()
 
     def _trim(self, cuts):
         # Only the referenced back stroke changes. Rebuild its layer with
@@ -402,7 +423,7 @@ class Renderer:
                 path.addPath(stroke_path(part, centerline(part)))
         else:
             path = stroke_path(event, self.centers[index], progress)
-        canvas.drawPath(path, brush(event))
+        self._draw_path(layer, canvas, index, path, event)
         self.dirty = union(self.dirty, box)
         frame = self.snapshot()
         canvas.save()
