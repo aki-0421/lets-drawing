@@ -55,6 +55,43 @@ def intersect(a, b):
     return (left, t, r, btm) if left < r and t < btm else None
 
 
+# Skia Plus clamps premultiplied values after adding. Photoshop linear
+# dodge and burn clamp the colors in the overlap before applying opacity.
+_LINEAR = skia.RuntimeEffect.MakeForShader("""
+uniform shader source;
+uniform shader backdrop;
+uniform float opacity;
+uniform float burn;
+half4 main(float2 p) {
+    float4 s = source.eval(p) * opacity;
+    float4 d = backdrop.eval(p);
+    float overlap = s.a * d.a;
+    float3 both = clamp(s.rgb * d.a + d.rgb * s.a - burn * overlap, 0.0, overlap);
+    return half4(both + s.rgb * (1.0 - d.a) + d.rgb * (1.0 - s.a),
+                 s.a + d.a - overlap);
+}
+""")
+
+
+def _linear_blend(canvas, image, left, top, box, mode, opacity):
+    builder = skia.RuntimeShaderBuilder(_LINEAR)
+    matrix = canvas.getTotalMatrix()
+    # Clip groups have a translated canvas whose device origin is the
+    # upper-left of the currently damaged rectangle.
+    builder.setChild(
+        "source", image.makeShader(localMatrix=skia.Matrix.Translate(left, top))
+    )
+    device = matrix.mapRect(skia.Rect.MakeLTRB(*box)).roundOut()
+    snapshot = canvas.getSurface().makeImageSnapshot(device)
+    builder.setChild(
+        "backdrop", snapshot.makeShader(localMatrix=skia.Matrix.Translate(*box[:2]))
+    )
+    builder.setUniform("opacity", float(opacity))
+    builder.setUniform("burn", float(mode == "linear_burn"))
+    paint = skia.Paint(Shader=builder.makeShader(), BlendMode=skia.BlendMode.kSrc)
+    canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
+
+
 class RasterLayer:
     def __init__(self, event, bounds, scale):
         self.name = event["layer"]
@@ -131,6 +168,9 @@ class RasterLayer:
                 paint=skia.Paint(BlendMode=skia.BlendMode.kDstIn),
             )
             image = stack.makeImageSnapshot()
+        if MODES[self.mode] is None:
+            _linear_blend(canvas, image, left, top, box, self.mode, self.opacity)
+            return
         paint = skia.Paint(
             Alpha=round(255 * self.opacity),
             BlendMode=getattr(skia.BlendMode, "k" + MODES[self.mode]),

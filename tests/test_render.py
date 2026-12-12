@@ -82,3 +82,23 @@ def test_pressure_caps_match_round_brush():
     layer.stroke("M10 16L36 16", "#232323", 10, pressure=[1, 1])
     alpha = Renderer(d).advance().preview().getchannel("A")
     assert min(alpha.getpixel((x, 16)) for x in range(6, 40)) == 255
+
+
+@pytest.mark.parametrize(
+    "mode, expected",
+    [("linear_dodge", (228, 160, 144, 255)), ("linear_burn", (121, 64, 32, 255))],
+)
+def test_linear_blend_clamps_before_opacity_and_tracks_dirty_bounds(mode, expected):
+    d = Drawing(70, 56)
+    base = d.layer("髪")
+    base.fill("M5 10H61V51H5Z", "#c84020")
+    child = d.layer("面", clip=base, mode=mode, opacity=0.5)
+    child.fill("M14 21H38V39H14Z", "#60ffff")
+    child.fill("M42 16H56V25H42Z", "#60ffff")
+    r = Renderer(d).advance(4)
+    actual = r.preview()
+    assert actual.getpixel((22, 27)) == pytest.approx(expected, abs=1)
+    assert actual.getpixel((52, 20)) == (200, 64, 32, 255)
+    actual = r.advance().preview()
+    assert actual.getpixel((52, 20)) == pytest.approx(expected, abs=1)
+    assert actual.tobytes() == Renderer(d).advance().preview().tobytes()

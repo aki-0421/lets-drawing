@@ -15,6 +15,8 @@ MODES = {
     "lighten": "Lighten",
     "color_dodge": "ColorDodge",
     "color_burn": "ColorBurn",
+    "linear_burn": None,
+    "linear_dodge": None,
 }
 
 
