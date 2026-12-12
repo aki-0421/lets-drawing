@@ -71,3 +71,20 @@ def fit_stroke(points, smoothing=0.00015):
         )
         t[1:-1] = np.clip((t - dt)[1:-1], (t[:-2] + t[1:-1]) / 2, (t[1:-1] + t[2:]) / 2)
     return best[1], best[2]
+
+
+def nearest_on_curve(curve, point):
+    """Project onto a cubic by finding the extrema of squared distance."""
+    from numpy.polynomial import Polynomial
+
+    p, q, r, s = curve
+    coeff = np.array(
+        [p - point, 3 * (q - p), 3 * (p - 2 * q + r), s - 3 * r + 3 * q - p]
+    )
+    x, y = (Polynomial(axis) for axis in coeff.T)
+    roots = (x * x.deriv() + y * y.deriv()).roots()
+    t = np.array(
+        [0.0, 1.0, *(v.real for v in roots if abs(v.imag) < 1e-7 and 0 < v.real < 1)]
+    )
+    candidates = evaluate(curve, t)
+    return candidates[np.argmin(np.linalg.norm(candidates - point, axis=1))]

@@ -271,7 +271,7 @@ def _comparison(before, after, selection, output):
 
 def repair(art, issues, radius):
     """Apply only selected changes to a copy, preserving order and pen settings."""
-    if any("mask" in event for event in art.events):
+    if any("mask" in event and event["op"] == "paint" for event in art.events):
         raise ValueError(
             "Run cleanup before bucket fills. Use --until at the start of flats."
         )

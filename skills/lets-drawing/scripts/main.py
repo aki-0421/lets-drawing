@@ -8,7 +8,9 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import batch
 import cleanup
+import points
 from drawing import Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
@@ -113,8 +115,14 @@ def main():
                 type=float,
                 help="target seconds excluding intro and hold, extended to show every stroke",
             )
+    points.register(sub)
+    batch.register(sub)
     cleanup.register(sub)
     args = parser.parse_args()
+    if args.command == "suggest":
+        return points.suggest(args)
+    if args.command == "batch":
+        return batch.batch(args)
     art = read_source(args.source)
     if args.command == "cleanup":
         return cleanup.cleanup(art, args)

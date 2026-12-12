@@ -1,0 +1,288 @@
+"""Turn the reviewed landmark selections into one cubic per pen action."""
+
+import base64
+import json
+import math
+from pathlib import Path
+
+import cv2
+import numpy as np
+from bezier import fit_stroke, nearest_on_curve
+from brush import centerline
+from curves import path_data
+from drawing import Drawing
+from PIL import Image, ImageDraw
+from points import check_source, crop_box, enlarge, labels, read_rough
+from render import Renderer
+
+
+def _start(art, alpha, digest):
+    if art.rough_id is not None:
+        return
+    if any(e["op"] == "guide" for e in art.events):
+        raise ValueError("Use a blank document or a previous point batch as the base")
+    art.rough_id = digest
+    art.stage("清書用下絵")
+    bottom = next(
+        (art[e["layer"]] for e in art.events if e["op"] == "layer" and not e["clip"]),
+        None,
+    )
+    guide = art.layer("清書用下絵", opacity=0.30, folder="資料", below=bottom)
+    ok, png = cv2.imencode(".png", alpha)
+    if not ok:
+        raise ValueError("Failed to encode the underlay")
+    # This mask belongs only to the hidden reference layer, never to ink.
+    guide._record(
+        "guide",
+        rect=[0, 0, art.width, art.height],
+        mask=base64.b64encode(png).decode("ascii"),
+        color="#46536e",
+        opacity=1,
+        blur=0,
+        erase=False,
+    )
+
+
+def _resolve(ref, pages, anchors, page):
+    if isinstance(ref, list):
+        if len(ref) != 2 or not all(math.isfinite(v) for v in ref):
+            raise ValueError(f"Bad coordinate: {ref}")
+        return [round(v, 3) for v in ref]
+    key = str(ref)
+    if key.startswith("@"):
+        if key[1:] not in anchors:
+            raise ValueError(f"Unknown anchor {key}")
+        return anchors[key[1:]]
+    if ":" in key:
+        page, key = key.split(":", 1)
+    if page not in pages or key not in pages[page]["points"]:
+        raise ValueError(f"Unknown candidate {page}:{key}")
+    return pages[page]["points"][key]
+
+
+def _contact(art, ref, pages, page):
+    # The front edge stays intact. Only move the end of the rear stroke.
+    mark = next((e for e in art.events if e.get("pen_id") == ref["on"]), None)
+    if not mark:
+        raise ValueError(f"Draw the foreground stroke {ref['on']} first")
+    points = centerline(mark).getPoints(4)
+    curve = np.array([tuple(p) for p in points])
+    near = np.array(_resolve(ref["near"], pages, art.anchors, page))
+    xy = nearest_on_curve(curve, near)
+    if np.linalg.norm(xy - near) > ref.get("max_distance", 12):
+        raise ValueError(f"Selected contact is too far from {ref['on']}")
+    return np.round(xy, 3).tolist(), mark["layer"]
+
+
+def _stroke(art, item, pages, default_page):
+    name = item["id"]
+    if (
+        not isinstance(name, str)
+        or not name
+        or any(name + side in art.anchors for side in (".start", ".end"))
+    ):
+        raise ValueError(f"Each stroke needs a unique id: {name!r}")
+    page = item.get("page", default_page)
+    refs = item["points"]
+    points = []
+    contacts = []
+    for i, ref in enumerate(refs):
+        if isinstance(ref, dict):
+            if i not in (0, len(refs) - 1):
+                raise ValueError("A contact must start or end the visible pen stroke")
+            xy, front = _contact(art, ref, pages, page)
+            contacts.append({"on": ref["on"], "front": front, "at": xy, "index": i})
+            points.append(xy)
+        else:
+            points.append(_resolve(ref, pages, art.anchors, page))
+    curve, errors = fit_stroke(points, item.get("smoothing", 0.00015))
+    layer_name = item["layer"]
+    front = next((art[c["front"]] for c in contacts if c["front"] != layer_name), None)
+    try:
+        ink = art[layer_name]
+    except KeyError:
+        ink = art.layer(layer_name, folder=item.get("folder", "人物/線画"), below=front)
+    if layer_name == "清書用下絵":
+        raise ValueError("Draw on a separate ink layer")
+    width = item.get("width", max(1.25, art.width * 0.0018))
+    pressure = item.get("pressure", [0.65, 1, 0.9, 0.55])
+    if pressure is not None:
+        pressure = list(pressure)
+        # A shared junction must retain ink even when the stroke tapers.
+        for j in (0, -1):
+            if isinstance(refs[j], dict) or str(refs[j]).startswith("@"):
+                pressure[j] = max(pressure[j], min(1, 1.3 / width))
+    ink.stroke(
+        path_data(curve[None]),
+        item.get("color", "#553044"),
+        width,
+        pressure=pressure,
+        opacity=item.get("opacity", 1),
+    )
+    art.events[-1]["pen_id"] = name
+    if contacts:
+        art.events[-1]["contacts"] = contacts
+    if "edge" in item:
+        art.events[-1]["edge"] = item["edge"]
+    art.anchors[name + ".start"] = points[0]
+    art.anchors[name + ".end"] = points[-1]
+    peak = int(np.argmax(errors))
+    return {
+        "id": name,
+        "count": len(points),
+        "contacts": contacts,
+        "rms": round(float(np.sqrt(np.mean(errors**2))), 3),
+        "max": round(float(errors[peak]), 3),
+        "at": points[peak],
+        "candidate": refs[peak],
+        "controls": np.round(curve, 3).tolist(),
+    }
+
+
+def draw_plan(plan, root):
+    gray, alpha, digest = read_rough(root / plan["rough"], plan.get("threshold", 205))
+    art = Drawing.load(root / plan["base"]) if plan.get("base") else Drawing(*gray.size)
+    check_source(art, digest, gray.size)
+    pages = {}
+    for name, path in plan["pages"].items():
+        page = json.loads((root / path).read_text(encoding="utf-8"))
+        if page["source"] != digest or tuple(page["size"]) != gray.size:
+            raise ValueError(f"Page {name} was generated from a different rough")
+        pages[name] = page
+    if not pages or not plan.get("strokes"):
+        raise ValueError("Review the point pages and supply a nonempty strokes list")
+    default = next(iter(pages)) if len(pages) == 1 else None
+    _start(art, alpha, digest)
+    old = set(art.anchors)
+    for key, ref in plan.get("anchors", {}).items():
+        if key in art.anchors:
+            raise ValueError(f"Anchor {key} already exists. Reference it with @{key}")
+        art.anchors[key] = _resolve(ref, pages, art.anchors, default)
+    art.stage(plan["stage"], plan.get("weight", 1))
+    fits = []
+    skipped = []
+    # Ownership is explicit: proximity alone cannot establish depth.
+    owners = {e["edge"]: e["layer"] for e in art.events if "edge" in e}
+    for key, value in plan.get("owners", {}).items():
+        if owners.setdefault(key, value) != value:
+            raise ValueError(f"Boundary {key} already belongs to {owners[key]}")
+    for row in plan["strokes"]:
+        item = {**plan.get("defaults", {}), **row}
+        if "edge" in item:
+            edge = item["edge"]
+            if edge not in owners:
+                raise ValueError(f"Select the front layer in owners for {edge}")
+            if owners[edge] != item["layer"]:
+                skipped.append({"id": item["id"], "edge": edge, "owner": owners[edge]})
+                continue
+        fits.append(_stroke(art, item, pages, default))
+    missing = set(owners) - {e["edge"] for e in art.events if "edge" in e}
+    if missing:
+        raise ValueError(f"Missing foreground strokes for {sorted(missing)}")
+    if plan.get("finish"):
+        art["清書用下絵"].set(visible=False)
+    # Show nearby unmatched endpoints; never guess which hair strands meet.
+    near = []
+    done = set()
+    for key, xy in art.anchors.items():
+        if key in old or not key.endswith((".start", ".end")):
+            continue
+        for other, pt in art.anchors.items():
+            if xy == pt or (other, key) in done:
+                continue
+            distance = math.dist(xy, pt)
+            if 0 < distance <= plan.get("join_radius", 4):
+                near.append(
+                    {"ends": [key, other], "at": xy, "distance": round(distance, 3)}
+                )
+                done.add((key, other))
+    return art, {"fits": fits, "near": near, "occluded": skipped}
+
+
+def batch(args):
+    root = args.plan.resolve().parent
+    plan = json.loads(args.plan.read_text(encoding="utf-8"))
+    art, report = draw_plan(plan, root)
+    out = args.out
+    sources = [
+        args.plan,
+        root / plan["rough"],
+        *(root / p for p in plan["pages"].values()),
+    ]
+    if "base" in plan:
+        sources.append(root / plan["base"])
+    if any(
+        f.resolve()
+        in {
+            (out / n).resolve()
+            for n in (
+                "ink.json",
+                "ink.png",
+                "overlay.png",
+                "anchors.json",
+                "anchors.png",
+                "fit.json",
+            )
+        }
+        for f in sources
+    ):
+        raise ValueError("Use a new output folder for each batch")
+    box = crop_box((art.width, art.height), args.crop)
+    zoom = args.zoom or (3 if args.crop else 1)
+    renderer = Renderer(art).advance()
+    order = {layer.name: i for i, layer in enumerate(renderer.stack())}
+    for event in art.events:
+        for c in event.get("contacts", []):
+            if order[c["front"]] < order[event["layer"]]:
+                raise ValueError(
+                    f"Place {event['layer']} below foreground {c['front']} in the base drawing"
+                )
+    guide = renderer.layers["清書用下絵"]
+
+    def view(visible):
+        guide.visible = visible
+        renderer.dirty = renderer.full
+        layer = renderer.preview()
+        return enlarge(
+            Image.alpha_composite(Image.new("RGBA", layer.size, "white"), layer),
+            box,
+            zoom,
+        )
+
+    overlay = view(True)
+    ink = view(False)
+    checks = ink.copy()
+    pen = ImageDraw.Draw(checks)
+    for fit in report["fits"]:
+        if fit["max"] > args.tolerance:
+            x, y = fit["at"]
+            a, b = (x - box[0]) * zoom, (y - box[1]) * zoom
+            pen.ellipse((a - 8, b - 8, a + 8, b + 8), outline="#d93422", width=2)
+    out.mkdir(parents=True, exist_ok=True)
+    labels(checks, art.anchors, box, zoom, "#00629c").save(out / "anchors.png")
+    overlay.save(out / "overlay.png")
+    ink.save(out / "ink.png")
+    art.save(out / "ink.json")
+    for name, obj in [("fit", report), ("anchors", art.anchors)]:
+        (out / f"{name}.json").write_text(
+            json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    print(
+        f"{len(report['fits'])} strokes. Review residuals above {args.tolerance}px:",
+        [f["id"] for f in report["fits"] if f["max"] > args.tolerance],
+    )
+    print(f"{len(report['near'])} nearby endpoints; inspect {out / 'fit.json'}")
+
+
+def register(sub):
+    cmd = sub.add_parser("batch", help="fit one cubic per artist-selected sequence")
+    cmd.add_argument("plan", type=Path)
+    cmd.add_argument("-o", "--out", type=Path, required=True)
+    cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+    cmd.add_argument("--zoom", type=int)
+    cmd.add_argument(
+        "--tolerance",
+        type=float,
+        default=2,
+        help="flag residuals above this, never split a stroke",
+    )

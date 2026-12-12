@@ -127,6 +127,8 @@ class Drawing:
             raise ValueError("PSD dimensions must be integers in 1..30000")
         self.width, self.height = width, height
         self.events = []
+        self.anchors = {}
+        self.rough_id = None
         self._bases = set()
         self._layers = {}
 
@@ -187,6 +189,8 @@ class Drawing:
             "height": self.height,
             "events": self.events,
         }
+        if self.rough_id is not None:
+            data.update(anchors=self.anchors, rough_id=self.rough_id)
         Path(file).write_text(
             json.dumps(
                 data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -201,6 +205,8 @@ class Drawing:
             raise ValueError("Unsupported drawing history version")
         drawing = cls(data["width"], data["height"])
         drawing.events = data["events"]
+        drawing.anchors = data.get("anchors", {})
+        drawing.rough_id = data.get("rough_id")
         for event in drawing.events:
             if event["op"] == "layer":
                 name = event["layer"]
