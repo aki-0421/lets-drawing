@@ -144,6 +144,15 @@ def suggest(args):
         raise ValueError("No ink found in this crop")
     view = enlarge(gray, box, args.zoom)
     out = args.out
+    if args.rough.resolve() in {
+        (out / name).resolve() for name in ("rough.png", "points.png", "anchors.png")
+    }:
+        raise ValueError("Use a new output folder to preserve the original rough")
+    if args.base:
+        art = Drawing.load(args.base)
+        check_source(art, digest, gray.size)
+        if args.base.resolve() == (out / "points.json").resolve():
+            raise ValueError("Use a new output folder to preserve the ink history")
     out.mkdir(parents=True, exist_ok=True)
     view.save(out / "rough.png")
     labels(view.copy(), coords, box, args.zoom, "#be1340").save(out / "points.png")
@@ -152,8 +161,6 @@ def suggest(args):
         json.dumps(data, ensure_ascii=False), encoding="utf-8"
     )
     if args.base:
-        art = Drawing.load(args.base)
-        check_source(art, digest, gray.size)
         labels(view, art.anchors, box, args.zoom, "#00629c").save(out / "anchors.png")
     print(
         f"{len(coords)} candidates in {out}. Select ordered IDs after viewing rough.png and points.png."

@@ -118,3 +118,62 @@ def test_foreground_owns_contour_and_rear_stroke_stops_exactly_on_curve(
     plan["strokes"][-1]["points"][-1]["near"] = [0, 115]
     with pytest.raises(ValueError, match="too far"):
         draw_plan(plan, tmp_path)
+
+
+def test_cleanup_preserves_shared_foreground_and_single_cubic(tmp_path, monkeypatch):
+    from cleanup import repair
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"a": "page/points.json"},
+        "stage": "shoulder",
+        "owners": {"sleeve": "cloth"},
+        "strokes": [
+            {
+                "id": "front",
+                "layer": "cloth",
+                "edge": "sleeve",
+                "points": [[10, 30], [50, 40], [130, 30]],
+            },
+            {"id": "detail", "layer": "cloth", "points": [[10, 31], [30, 34]]},
+        ],
+    }
+    art, _ = draw_plan(plan, tmp_path)
+    marks = [i for i, e in enumerate(art.events) if "pen_id" in e]
+    with pytest.raises(ValueError, match="foreground"):
+        repair(art, [{"kind": "duplicate", "stroke": marks[0]}], 4)
+    repair(art, [{"kind": "duplicate", "stroke": marks[1]}], 4)
+    assert "detail.end" not in art.anchors and "front.end" in art.anchors
+
+
+def test_suggest_never_overwrites_rough(tmp_path, monkeypatch):
+    page(tmp_path, monkeypatch)
+    rough = tmp_path / "rough.png"
+    original = rough.read_bytes()
+    with pytest.raises(ValueError, match="original rough"):
+        command(monkeypatch, "suggest", rough, "--crop", 8, 8, 130, 60, "-o", tmp_path)
+    assert rough.read_bytes() == original
+
+
+def test_fix_updates_free_end_without_introducing_a_second_stroke(
+    tmp_path, monkeypatch
+):
+    from cleanup import repair
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"a": "page/points.json"},
+        "stage": "hair",
+        "strokes": [
+            {"id": "lock", "layer": "hair", "points": [[10, 50], [30, 40], [60, 68]]}
+        ],
+    }
+    art, _ = draw_plan(plan, tmp_path)
+    last = len(art.events) - 1
+    repair(art, [{"kind": "gap", "at": [60, 68], "to": [63, 70], "stroke": last}], 4)
+    assert len(art.events) == last + 1
+    assert art.anchors["lock.end"] == [63, 70] and art.anchors["lock.start"] == [10, 50]
+    assert art.events[-1]["path"].count("C") == 1
+    assert art.events[-1]["path"].endswith("63.000,70.000")

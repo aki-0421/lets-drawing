@@ -2,13 +2,15 @@
 
 import hashlib
 import json
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from bezier import fit_stroke
 from brush import centerline
-from curves import sample_path, smooth_path, stabilize_points
+from curves import path_data, sample_path, smooth_path, stabilize_points
 from PIL import Image, ImageDraw
 from regions import Regions
 
@@ -269,6 +271,29 @@ def _comparison(before, after, selection, output):
     sheet.save(output)
 
 
+def _join_cubic(art, mark, issue):
+    # Shift the adjoining handle with the endpoint to preserve its tangent.
+    curve = np.array([tuple(p) for p in centerline(mark).getPoints(4)])
+    first = math.dist(curve[0], issue["at"]) < math.dist(curve[3], issue["at"])
+    end = 0 if first else -1
+    key = mark["pen_id"] + (".start" if first else ".end")
+    xy = art.anchors[key]
+    if any(name != key and p == xy for name, p in art.anchors.items()):
+        raise ValueError(f"Shared endpoint {key}: update its anchor in the plan")
+    target = np.round(issue["to"], 3)
+    if first:
+        curve[:2] += target - curve[0]
+    else:
+        curve[2:] += target - curve[3]
+    art.anchors[key] = target.tolist()
+    mark["path"] = path_data(curve[None])
+    if mark.get("pressure"):
+        mark["pressure"] = list(mark["pressure"])
+        mark["pressure"][end] = max(
+            mark["pressure"][end], min(1.0, 1.3 / mark["width"])
+        )
+
+
 def repair(art, issues, radius):
     """Apply only selected changes to a copy, preserving order and pen settings."""
     if any("mask" in event and event["op"] == "paint" for event in art.events):
@@ -276,6 +301,7 @@ def repair(art, issues, radius):
             "Run cleanup before bucket fills. Use --until at the start of flats."
         )
     removed = {issue["stroke"] for issue in issues if issue["kind"] == "duplicate"}
+    contacts = {c["on"] for e in art.events for c in e.get("contacts", [])}
     bridges = defaultdict(list)
     for issue in issues:
         kind = issue["kind"]
@@ -289,12 +315,27 @@ def repair(art, issues, radius):
             raise ValueError(
                 "Repair duplicates first, then inspect the remaining lines again"
             )
+        if e.get("pen_id") in contacts or (kind == "duplicate" and "edge" in e):
+            raise ValueError(
+                "Correct the foreground contour in its batch and refit dependent strokes"
+            )
+        if kind == "duplicate" and "pen_id" in e:
+            for side in (".start", ".end"):
+                art.anchors.pop(e["pen_id"] + side, None)
         if kind == "jitter":
-            e["path"] = smooth_path(sample_path(centerline(e)), stabilize=radius)
+            points = sample_path(centerline(e))
+            if "pen_id" in e:
+                curve, _ = fit_stroke(stabilize_points(points, radius))
+                e["path"] = path_data(curve[None])
+            else:
+                e["path"] = smooth_path(points, stabilize=radius)
         elif kind == "gap":
-            x, y = issue["at"]
-            a, b = issue["to"]
-            bridges[i].append(dict(e, path=f"M{x} {y}L{a} {b}", pressure=None))
+            if "pen_id" in e:
+                _join_cubic(art, e, issue)
+            else:
+                x, y = issue["at"]
+                a, b = issue["to"]
+                bridges[i].append(dict(e, path=f"M{x} {y}L{a} {b}", pressure=None))
     art.events = [
         mark
         for i, e in enumerate(art.events)

@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-
 from bezier import evaluate, fit_stroke
 
 
@@ -21,7 +20,7 @@ def test_noisy_curve_has_one_cubic_and_fixed_endpoints():
 
 
 def test_two_or_three_points_do_not_invent_a_wobble():
-    a, b = fit_stroke([(1, 2), (2, 5)])
+    a, _b = fit_stroke([(1, 2), (2, 5)])
     assert np.allclose(np.diff(a, axis=0), [[1 / 3, 1]] * 3)
     curved, errors = fit_stroke([(0, 0), (50, 50), (100, 0)])
     assert np.max(errors) < 1e-5
