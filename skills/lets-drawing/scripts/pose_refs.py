@@ -41,7 +41,7 @@ def register(sub):
     cmd = sub.add_parser(
         "pose-refs", help="validate settings and one local pose per rough"
     )
-    cmd.add_argument("--settings", type=Path, nargs="+", required=True)
+    cmd.add_argument("--settings", type=Path, nargs="+", default=[])
     cmd.add_argument("--poses", type=Path, nargs="+", required=True)
 
 

@@ -52,3 +52,15 @@ def test_pose_lists_reject_unusable_references_before_output(
         with pytest.raises(SystemExit, match="pose-refs"):
             main()
         assert not capsys.readouterr().out
+
+
+def test_text_only_character_brief_can_use_one_fixed_pose(
+    tmp_path, monkeypatch, capsys
+):
+    pose = tmp_path / "fixed.png"
+    Image.new("RGB", (32, 48), "blue").save(pose)
+    monkeypatch.setattr("sys.argv", ["main", "pose-refs", "--poses", str(pose)])
+    main()
+    assert json.loads(capsys.readouterr().out) == [
+        {"idea": "A", "referenced_image_paths": [str(pose.resolve())]}
+    ]
