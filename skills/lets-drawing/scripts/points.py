@@ -1,12 +1,12 @@
-"""Suggest isolated, numbered landmarks on an enlarged region of a line rough."""
+"""Suggest numbered landmarks along separate, ordered paths in a line rough."""
 
 import hashlib
 import json
 from pathlib import Path
 
-import cv2
 import numpy as np
 from drawing import Drawing
+from linework import detect, simplify
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -32,54 +32,52 @@ def crop_box(size, crop):
     return x, y, x + w, y + h
 
 
-def landmarks(alpha, box, step):
-    """Thin only to find sample locations. Never assign strokes or connections."""
-    if not np.isfinite(step) or step < 2:
-        raise ValueError("Point spacing must be at least 2 px")
+def candidates(alpha, box, step=5, tolerance=0.55):
     x0, y0, x1, y1 = box
-    # Include a margin so a line crossing the crop does not acquire a false tip.
-    left, top = max(x0 - 16, 0), max(y0 - 16, 0)
-    tile = alpha[top : y1 + 16, left : x1 + 16]
-    skeleton = (
-        cv2.ximgproc.thinning(
-            (tile > 0).astype(np.uint8) * 255,
-            thinningType=cv2.ximgproc.THINNING_GUOHALL,
-        )
-        // 255
-    )
-    degree = cv2.filter2D(skeleton, -1, np.ones((3, 3), np.uint8)) - skeleton
-    candidates = []
-    for y, x in np.argwhere(skeleton):
-        px, py = int(x) + left, int(y) + top
-        if x0 <= px < x1 and y0 <= py < y1:
-            n = degree[y, x]
-            candidates.append((0 if n == 1 else 1 if n > 2 else 2, py, px))
-
-    # Prefer tips and junctions, then space independent proposals along ink.
-    grid = {}
-    coords = []
-    for rank, y, x in sorted(candidates):
-        col, row = int(x // step), int(y // step)
-        if any(
-            (x - a) ** 2 + (y - b) ** 2 < step**2
-            for i in range(col - 1, col + 2)
-            for j in range(row - 1, row + 2)
-            for a, b in grid.get((i, j), ())
-        ):
+    coords = {}
+    ids = {}
+    lines = {}
+    for number, raw in enumerate(detect(alpha), 1):
+        if np.any(raw.max(axis=0) < [x0, y0]) or np.any(raw.min(axis=0) >= [x1, y1]):
             continue
-        grid.setdefault((col, row), []).append((x, y))
-        # Subpixel center of the dark mark, without pulling endpoints inward.
-        dx = dy = 0.0
-        if rank == 2 and 0 < x < alpha.shape[1] - 1 and 0 < y < alpha.shape[0] - 1:
-            neighborhood = alpha[y - 1 : y + 2, x - 1 : x + 2].astype(float)
-            weight = neighborhood.sum()
-            dx = (neighborhood[:, 2].sum() - neighborhood[:, 0].sum()) / weight
-            dy = (neighborhood[2].sum() - neighborhood[0].sum()) / weight
-        coords.append([round(x + 0.5 + dx, 3), round(y + 0.5 + dy, 3)])
-    return {
-        str(i): point
-        for i, point in enumerate(sorted(coords, key=lambda a: (a[1], a[0])), 1)
-    }
+        points = simplify(raw, step, tolerance)
+        selected = []
+        for x, y in points:
+            if x0 <= x < x1 and y0 <= y < y1:
+                key = round(float(x), 3), round(float(y), 3)
+                point = ids.setdefault(key, len(ids) + 1)
+                coords[str(point)] = list(key)
+                selected.append(point)
+        if selected:
+            lines[f"L{number}"] = {
+                "points": selected,
+                "partial": len(selected) != len(points),
+                "box": [
+                    *np.floor(raw.min(axis=0)).astype(int).tolist(),
+                    *np.ceil(raw.max(axis=0)).astype(int).tolist(),
+                ],
+            }
+    return coords, lines
+
+
+def landmarks(alpha, box, step):
+    return candidates(alpha, box, step)[0]
+
+
+def line_map(view, coords, lines, box, zoom):
+    draw = ImageDraw.Draw(view)
+    tags = {}
+    colors = ["#0b7baf", "#cc3b62", "#079871", "#ad5524", "#7752bd"]
+    for i, (name, line) in enumerate(lines.items()):
+        pts = [coords[str(k)] for k in line["points"]]
+        if not line["partial"]:
+            draw.line(
+                [((x - box[0]) * zoom, (y - box[1]) * zoom) for x, y in pts],
+                fill=colors[i % len(colors)],
+                width=2,
+            )
+        tags[name] = pts[len(pts) // 2]
+    return labels(view, tags, box, zoom, "#233653")
 
 
 def enlarge(image, box, zoom):
@@ -139,13 +137,15 @@ def labels(image, coords, box, zoom, color):
 def suggest(args):
     gray, alpha, digest = read_rough(args.rough, args.threshold)
     box = crop_box(gray.size, args.crop)
-    coords = landmarks(alpha, box, args.step)
+    coords, lines = candidates(alpha, box, args.step, args.curve_error)
     if not coords:
         raise ValueError("No ink found in this crop")
-    view = enlarge(gray, box, args.zoom)
+    zoom = args.zoom or (3 if args.crop else 1)
+    view = enlarge(gray, box, zoom)
     out = args.out
     if args.rough.resolve() in {
-        (out / name).resolve() for name in ("rough.png", "points.png", "anchors.png")
+        (out / name).resolve()
+        for name in ("rough.png", "points.png", "lines.png", "anchors.png")
     }:
         raise ValueError("Use a new output folder to preserve the original rough")
     if args.base:
@@ -155,15 +155,25 @@ def suggest(args):
             raise ValueError("Use a new output folder to preserve the ink history")
     out.mkdir(parents=True, exist_ok=True)
     view.save(out / "rough.png")
-    labels(view.copy(), coords, box, args.zoom, "#be1340").save(out / "points.png")
-    data = {"source": digest, "size": gray.size, "box": box, "points": coords}
+    labels(view.copy(), coords, box, zoom, "#be1340").save(out / "points.png")
+    line_map(view.copy(), coords, lines, box, zoom).save(out / "lines.png")
+    data = {
+        "source": digest,
+        "size": gray.size,
+        "box": box,
+        "points": coords,
+        "lines": lines,
+        "threshold": args.threshold,
+        "step": args.step,
+        "curve_error": args.curve_error,
+    }
     (out / "points.json").write_text(
         json.dumps(data, ensure_ascii=False), encoding="utf-8"
     )
     if args.base:
-        labels(view, art.anchors, box, args.zoom, "#00629c").save(out / "anchors.png")
+        labels(view, art.anchors, box, zoom, "#00629c").save(out / "anchors.png")
     print(
-        f"{len(coords)} candidates in {out}. Select ordered IDs after viewing rough.png and points.png."
+        f"{len(coords)} landmarks on {len(lines)} runs in {out}. Review rough.png, lines.png and points.png."
     )
 
 
@@ -176,11 +186,12 @@ def register(sub):
     cmd = sub.add_parser("suggest", help="number points on a local crop of the rough")
     cmd.add_argument("rough", type=Path)
     cmd.add_argument("-o", "--out", type=Path, required=True)
+    cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+    cmd.add_argument("--zoom", type=int)
+    cmd.add_argument("--step", type=float, default=5, help="target spacing on bends")
     cmd.add_argument(
-        "--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"), required=True
+        "--curve-error", type=float, default=0.55, help="chord error in rough pixels"
     )
-    cmd.add_argument("--zoom", type=int, default=3)
-    cmd.add_argument("--step", type=float, default=12)
     cmd.add_argument("--threshold", type=int, default=205)
     cmd.add_argument(
         "--base", type=Path, help="previous ink JSON to show shared endpoints"
