@@ -41,3 +41,26 @@ def test_t_junction_continues_through_main_stroke_and_lifts_for_branch(tmp_path)
     assert ordered[1].end[1] > 79
     assert ordered[0].path.count("M") == 1
     assert np.allclose(ordered[0].reversed().reversed().curves, ordered[0].curves)
+
+
+def test_stabilization_reduces_hand_shake_without_drifting_off_a_bend():
+    from curves import stabilize_points
+
+    x = np.arange(180)
+    arc = 50 + 20 * np.sin(x / 40)
+    noisy = np.column_stack((x, arc + 1.25 * np.sin(2 * np.pi * x / 7)))
+    stable = stabilize_points(noisy, 4)
+    assert np.std(stable[:, 1] - arc) < 0.25 * np.std(noisy[:, 1] - arc)
+    assert np.allclose(stable[[0, -1]], noisy[[0, -1]])
+    assert np.array_equal(stabilize_points(noisy, 0), noisy)
+    corner = [(0, 0), (10, 0), (20, 0), (20, 10), (20, 20)]
+    assert np.allclose(stabilize_points(corner, 5)[2], (20, 0))
+
+
+def test_opt_in_stabilizer_keeps_one_pressure_event():
+    d = Drawing(64, 64)
+    path = "M3 20 L8 22 L11 19 L16 21 L22 19 L31 21 L43 19 L54 21 L61 20"
+    d.layer("手直し").stroke(path, "#30223f", 3, pressure=[0.1, 1, 0.2], stabilize=5)
+    mark = d.events[-1]
+    assert len(d.events) == 2 and mark["path"].count("M") == 1
+    assert mark["pressure"] == [0.1, 1, 0.2] and "C" in mark["path"]

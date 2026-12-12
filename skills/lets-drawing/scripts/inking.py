@@ -156,7 +156,7 @@ def pen_order(lines, start, flow=(0, 1)):
         lines = [line for i, line in enumerate(lines) if i not in done]
 
 
-def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
+def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85, stabilize=3):
     """Coordinates are scaled to the canvas. Threshold and simplification use source pixels."""
     source = Image.open(rough).convert("RGBA")
     white = Image.new("RGBA", source.size, "white")
@@ -177,7 +177,7 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
         # Even a two-pixel bridge can close two neighboring regions.
         if len(chain) < min_length and (taper_in or taper_out):
             continue
-        curves = (fit_curve(chain, tolerance) + 0.5) * scale
+        curves = (fit_curve(chain, tolerance, stabilize) + 0.5) * scale
         x, y = np.array(chain).T
         width = float(np.clip(np.median(weight[y, x]) / norm, 0.55, 1.48))
         box = tuple(

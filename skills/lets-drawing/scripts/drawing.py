@@ -77,10 +77,17 @@ class Layer:
             erase=erase,
         )
 
-    def stroke(self, path, color, width, *, pressure=None, **style):
+    def stroke(self, path, color, width, *, pressure=None, stabilize=0, **style):
         if path.lower().count("m") != 1:
             raise ValueError(
                 "Record each pen-down stroke separately with one move command"
+            )
+        if stabilize:
+            from brush import centerline
+            from curves import sample_path, smooth_path
+
+            path = smooth_path(
+                sample_path(centerline({"path": path})), stabilize=stabilize
             )
         if pressure is not None and (
             len(pressure) < 2 or min(pressure) < 0 or max(pressure) == 0
