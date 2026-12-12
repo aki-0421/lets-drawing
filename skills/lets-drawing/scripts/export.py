@@ -1,7 +1,6 @@
 """Layer-preserving PSD and streamed H.264 export."""
 
 import itertools
-import math
 import subprocess
 from pathlib import Path
 
@@ -117,17 +116,22 @@ def timeline(events, frames=None, spans=None):
     return offsets
 
 
+def _changes_at_lift(event):
+    """Show an extra state only when the lift clips the stroke just drawn."""
+    return ("motion" in event and event["motion"]["path"] != event["path"]) or any(
+        cut["back"] == event.get("pen_id") for cut in event.get("trims", ())
+    )
+
+
 def playback(renderer, offsets):
+    """Expose each whole stroke once, then hold the result for any extra time."""
     renderer.pen_previews = pen_previews(renderer.drawing.events, renderer.scale)
     for end, run in itertools.groupby(offsets):
         count = sum(1 for _ in run)
-        renderer.advance(end - 1)
-        if end - 1 in renderer.centers:
-            # Keep a frame of the full sweep before the pen lift clips its ends.
-            motion = "motion" in renderer.drawing.events[end - 1]
-            for k in range(1, count):
-                yield renderer.in_progress(k / (count - int(motion))), 1
-            count = 1
+        if count > 1 and _changes_at_lift(renderer.drawing.events[end - 1]):
+            renderer.advance(end - 1)
+            yield renderer.in_progress(1), 1
+            count -= 1
         yield renderer.advance(end).snapshot(), count
 
 
@@ -139,18 +143,13 @@ def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
         raise ValueError("Duration must be positive")
     scale = min(1, edge / max(drawing.width, drawing.height))
     r = Renderer(drawing, scale)
-    # A sweeping stroke takes several frames, without introducing pen lifts.
-    travel = max(drawing.width, drawing.height) / 6
-    spans = {
-        i + 1: max(1, math.ceil(skia.PathMeasure(path, False).getLength() / travel))
-        for i, path in r.centers.items()
-    }
-    # Show the complete underlay briefly before the first ink stroke.
+    # Stroke length and the number of cubic spans never split a pen action.
+    spans = {}
     for i, event in enumerate(drawing.events, 1):
         if event["op"] == "guide":
             spans[i] = max(1, round(fps * 0.6))
-        if "motion" in event:
-            spans[i] += 1
+        elif _changes_at_lift(event):
+            spans[i] = 2
     offsets = timeline(drawing.events, frames, spans)
     if frames is not None and len(offsets) > frames:
         print(f"Extended to {len(offsets)} drawing frames to preserve all strokes.")

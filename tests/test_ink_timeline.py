@@ -15,11 +15,15 @@ def _frames(art, frames=2, scale=1):
     spans = {i + 1: frames for i in renderer.centers}
     offsets = timeline(art.events, spans=spans)
     result = {}
-    for end, (snapshot, n) in zip(offsets, playback(renderer, offsets), strict=True):
-        assert n == 1
+    cursor = 0
+    for snapshot, n in playback(renderer, offsets):
+        end = offsets[cursor]
+        assert offsets[cursor : cursor + n] == [end] * n
+        cursor += n
         event = art.events[end - 1]
         key = event.get("pen_id", event["op"])
-        result.setdefault(key, []).append(np.asarray(rgba(snapshot)))
+        result.setdefault(key, []).extend([np.asarray(rgba(snapshot))] * n)
+    assert cursor == len(offsets)
     return result
 
 
@@ -61,22 +65,34 @@ def test_only_tip_overruns_are_dotted_until_second_lift(tmp_path, other):
     ) == (0, 0, 0, 255)
 
 
-def test_motion_clips_moving_tip_and_does_not_accumulate_orange(tmp_path):
+def test_full_stroke_and_both_dotted_ends_appear_at_once(tmp_path):
     plan = tip_plan(tmp_path, [[40, 50], [120, 50]], [[15, 15], [25, 15]])
     art, _ = draw_plan(plan, tmp_path)
     f = _frames(art, 5)
-    first, half, _, sweep, lift = f["a"]
+    first, *held = f["a"]
     _dotted(first[50, 20:39])
-    assert not half[50, 85:, 3].any()
-    assert np.array_equal(first[50, :38], sweep[50, :38])
-    assert np.all(half[50, 45:76, 3] > 200)
-    _dotted(sweep[50, 122:140])
+    assert np.all(first[50, 40:120, 3] > 200)
+    _dotted(first[50, 122:140])
+    lift = held[0]
+    assert all(np.array_equal(frame, lift) for frame in held)
     assert not _orange(lift).any()
     assert not lift[50, :37, 3].any()
     end = next(i for i, e in enumerate(art.events) if e.get("pen_id") == "b")
     assert np.array_equal(
         lift, Renderer(art, hidden=["清書用下絵"]).advance(end).preview()
     )
+
+
+def test_multi_span_curve_is_complete_on_its_first_exposure(tmp_path):
+    points = [[x, 63 + 15 * np.sin(x / 22)] for x in range(24, 157, 4)]
+    plan = tip_plan(tmp_path, points, [[10, 10], [50, 10]])
+    plan["strokes"][0]["fit_error"] = 0.4
+    art, report = draw_plan(plan, tmp_path)
+    assert report["fits"][0]["spans"] > 1
+    first, *held = _frames(art, 10)["a"]
+    # Compare all of the ink between the two caps, including every cubic join.
+    assert np.array_equal(first[:, 27:153], held[-1][:, 27:153])
+    assert all(np.array_equal(frame, held[0]) for frame in held)
 
 
 def test_backward_visibility_keeps_each_future_cut_pending_until_its_own_lift(tmp_path):

@@ -1,8 +1,6 @@
 """Resolve provisional ink backwards from the recorded pen lifts for movie playback."""
 
-import numpy as np
 import skia
-from bezier import samples
 from brush import brush, centerline, stroke_path
 from overlap import _controls, _pieces
 
@@ -58,7 +56,6 @@ class PenPreview:
         self.sweep = _partition([FULL], kept)
         self.curve = _controls(mark.get("motion", mark))
         self.nominal = _controls(mark) if mark.get("pressure") else None
-        self.ts, _, self.lengths = samples(self.curve)
         self.ink = brush(mark)
         self.width = mark["width"]
         self.pressure = mark.get("pressure")
@@ -68,21 +65,17 @@ class PenPreview:
             skia.DashPathEffect.Make([width * 0.15, width * 2.4], 0)
         )
 
-    def paths(self, step, progress):
-        if progress is None:
+    def paths(self, step, *, before_lift):
+        if before_lift:
+            solid, pending = self.sweep
+            domain = self.states[-1][3]
+        else:
             _, solid, pending, domain = next(
                 state for state in self.states if state[0] <= step
             )
             if not pending:
                 return None  # Use the exact recorded geometry once settled.
-        else:
-            domain = self.states[-1][3]
-            stop = np.interp(progress * self.lengths[-1], self.lengths, self.ts)
-            solid, pending = (
-                [(a, min(b, stop)) for a, b in spans if a < stop]
-                for spans in self.sweep
-            )
-        # Start a fresh dot pattern at each cut, independent of the moving tip.
+        # Start a fresh dot pattern at each cut.
         parts = [
             (centerline(piece), self.orange)
             for piece in _pieces(self.curve, None, pending)

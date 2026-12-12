@@ -79,7 +79,7 @@ def test_recomposite_native_layers_without_merged_preview(tmp_path, mode):
         )
 
 
-def test_pen_prefix_follows_curve_without_overpainting():
+def test_whole_curve_appears_once_and_is_held_without_overpainting():
     art = Drawing(120, 60)
     ink = art.layer("curve")
     ink.stroke(
@@ -89,11 +89,12 @@ def test_pen_prefix_follows_curve_without_overpainting():
     offsets = timeline(art.events, 1, {end: 4})
     assert offsets == [end] * 4
     r = Renderer(art)
-    frames = [rgba(s) for s, _ in playback(r, offsets)]
-    assert frames[1].getpixel((57, 50))[3] > 100
-    assert frames[1].getpixel((94, 32))[3] == 0
-    assert frames[-1].tobytes() == Renderer(art).advance().preview().tobytes()
-    assert frames[0].getpixel((11, 11)) == frames[-1].getpixel((11, 11))
+    ((snapshot, repeat),) = playback(r, offsets)
+    assert repeat == 4
+    frame = rgba(snapshot)
+    assert frame.tobytes() == Renderer(art).advance().preview().tobytes()
+    for xy in [(11, 11), (57, 50), (105, 17)]:
+        assert frame.getpixel(xy)[3] == pytest.approx(128, abs=1)
     assert len(art.events) == end
 
 
@@ -103,7 +104,7 @@ def test_pen_up_requires_new_action():
         art.layer("two").stroke("M1 1L10 1 M15 1L25 1", "#000", 2)
 
 
-def test_short_mp4_target_keeps_every_pen_lift_and_motion(tmp_path):
+def test_short_mp4_gives_each_complete_stroke_one_frame(tmp_path):
     art = Drawing(120, 60)
     ink = art.layer("ink")
     ink.stroke("M10 15H110", "#111111", 8, pressure=[0.75, 1, 0.8])
@@ -114,17 +115,15 @@ def test_short_mp4_target_keeps_every_pen_lift_and_motion(tmp_path):
     next(stream)
     frames = list(stream)
     assert (width, height, count) == (120, 60, len(frames))
-    # Five exposures per stroke even though the request budget is two frames.
     motion = frames[4:-12]
-    assert len(motion) == 10
+    assert len(motion) == 2
 
     def ink_at(frame, x, y):
         return frame[3 * (y * width + x)] < 90
 
-    assert ink_at(motion[0], 15, 15) and not ink_at(motion[0], 90, 15)
-    assert ink_at(motion[4], 105, 15) and not ink_at(motion[4], 105, 45)
-    assert ink_at(motion[5], 105, 45) and not ink_at(motion[5], 15, 45)
-    assert ink_at(motion[-1], 15, 45)
+    for x in (15, 60, 105):
+        assert ink_at(motion[0], x, 15) and not ink_at(motion[0], x, 45)
+        assert ink_at(motion[1], x, 15) and ink_at(motion[1], x, 45)
 
 
 def test_nested_folders_and_brushed_masks_survive_psd(tmp_path):

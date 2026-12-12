@@ -230,9 +230,9 @@ class Renderer:
         else:
             self._draw_path(layer, canvas, index, path, event)
 
-    def _draw_path(self, layer, canvas, index, path, event, progress=None):
+    def _draw_path(self, layer, canvas, index, path, event, *, before_lift=False):
         preview = self.pen_previews.get(index)
-        parts = preview.paths(self.cursor, progress) if preview else None
+        parts = preview.paths(self.cursor, before_lift=before_lift) if preview else None
         if parts is None:
             parts = [(path, brush(event))]
         if "priority" not in event or "pen_id" not in event:
@@ -376,7 +376,7 @@ class Renderer:
             None,
         )
         if index in self.pen_previews:
-            # The movie preview splits and clips the entire sweep itself.
+            # The movie preview styles the complete sweep before the lift.
             path = self.centers[index]
         elif self_cut:
             from bezier import samples
@@ -392,7 +392,7 @@ class Renderer:
                 path.addPath(stroke_path(part, centerline(part)))
         else:
             path = stroke_path(event, self.centers[index], progress)
-        self._draw_path(layer, canvas, index, path, event, progress)
+        self._draw_path(layer, canvas, index, path, event, before_lift=True)
         self.dirty = union(self.dirty, box)
         frame = self.snapshot()
         canvas.save()
