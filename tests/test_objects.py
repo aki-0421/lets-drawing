@@ -310,3 +310,37 @@ def test_rejects_visible_guides_and_opaque_sheets(tmp_path, monkeypatch, plan):
     Image.new("RGB", (81, 40), "white").save(tmp_path / "sheet.png")
     with pytest.raises(ValueError, match="transparent"):
         prepare(monkeypatch, tmp_path, plan)
+
+
+def test_prepare_requests_groups_by_family_after_character(monkeypatch, tmp_path, plan):
+    from copy import deepcopy
+
+    (tmp_path / "sheet.png").unlink()
+    other = deepcopy(plan["families"][0])
+    other.update(
+        name="花", references=["flower.png"], sheet="flowers.png", brief="丸い花弁。"
+    )
+    other["objects"] = other["objects"][:1]
+    other["objects"][0]["subject"] = "蕾"
+    plan["families"].append(other)
+    Image.new("RGB", (6, 8), "pink").save(tmp_path / "flower.png")
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(plan), encoding="utf8")
+    out = tmp_path / "inputs"
+    command(monkeypatch, "sheet", path, "--prepare", "-o", out)
+    requests = json.loads((out / "requests.json").read_text(encoding="utf-8"))
+    assert [row["family"] for row in requests] == ["葉", "花"]
+    assert all(row["input"]["transparent_background"] for row in requests)
+    assert requests[0]["input"]["referenced_image_paths"] == [
+        str(out / "character.png")
+    ]
+    assert requests[1]["input"]["referenced_image_paths"] == [
+        str(out / "character.png"),
+        str(tmp_path / "flower.png"),
+    ]
+    assert (
+        "蕾" in requests[1]["input"]["prompt"]
+        and "丸い花弁" in requests[1]["input"]["prompt"]
+    )
+    assert Image.open(out / "character.png").getpixel((1, 1))[3] == 0
+    assert not (out / "layout.json").exists() and not (tmp_path / "sheet.png").exists()

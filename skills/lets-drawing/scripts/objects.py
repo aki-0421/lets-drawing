@@ -93,29 +93,94 @@ def _name(item):
     return value
 
 
+def _families(plan, root):
+    names = set()
+    paths = set()
+    if not plan["families"]:
+        raise ValueError("Include at least one object family")
+    for family in plan["families"]:
+        name = _name(family)
+        path = (root / family["sheet"]).resolve()
+        if name in names or path in paths or not family["objects"]:
+            raise ValueError("Use one sheet per family with at least one object")
+        names.add(name)
+        paths.add(path)
+        items = set()
+        for item in family["objects"]:
+            label = _name(item)
+            if label in items or item["plane"] not in PLANES:
+                raise ValueError(
+                    "Use a unique object name and background or foreground"
+                )
+            items.add(label)
+            _rect(item["box"])
+        yield family, path
+
+
+def _requests(plan, root, out, destination):
+    """Build one image-tool input per family, without sending any files."""
+    character = (root / plan["character"]).resolve()
+    image = _check_finished(Renderer(Drawing.load(character)).advance())
+    image.save(out / "character.png")
+    requests = []
+    for family, path in _families(plan, root):
+        cols, rows = family["grid"]
+        slots = {}
+        for item in family["objects"]:
+            # Validate zero-based cell coordinates before spending a generation.
+            if "cell" not in item:
+                raise ValueError("Set a grid cell for each object before generation")
+            _source_rect((cols, rows), family["grid"], item)
+            x, y = item["cell"]
+            slots.setdefault((x, y), item.get("subject", item["name"]))
+        subjects = "。".join(
+            f"左から{x + 1}列目、上から{y + 1}段目に{subject}"
+            for (x, y), subject in slots.items()
+        )
+        refs = [str(destination / "character.png")]
+        for source in family.get("references", []):
+            ref = (root / source).resolve(strict=True)
+            with Image.open(ref) as reference:
+                reference.load()
+            refs.append(str(ref))
+        prompt = (
+            f"「{family['name']}」の素材だけの透過スプライトシートを1枚。"
+            f"添付1は完成済みの人物（{image.width}×{image.height}px）。線の太さ、画風、視点、光の向きの基準。"
+            "人物は描かない。追加の添付があれば物の形と意匠の資料として使う。"
+            f"{cols}列×{rows}段の等分グリッド。{subjects}。空きマスは透明。"
+            "各マスの中央に独立した物を一つ。全体が収まり、上下左右に十分な透明余白。"
+            "清書のための読みやすい暗い線。色、影、背景、床、枠線、文字、番号は入れない。"
+            + family.get("brief", "")
+        )
+        requests.append(
+            {
+                "family": family["name"],
+                "save_as": str(path),
+                "input": {
+                    "prompt": prompt,
+                    "transparent_background": True,
+                    "referenced_image_paths": refs,
+                },
+            }
+        )
+    (out / "requests.json").write_text(
+        json.dumps(requests, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
 def _prepare(plan, root, out, destination):
     character = (root / plan["character"]).resolve()
     image = _check_finished(Renderer(Drawing.load(character)).advance())
     planes = {plane: Image.new("RGBA", image.size) for plane in PLANES}
     entries = []
-    families = set()
-    for family in plan["families"]:
-        name = _name(family)
-        if name in families or not family["objects"]:
-            raise ValueError("Use one sheet per family with at least one object")
-        families.add(name)
-        with Image.open(root / family["sheet"]) as source:
+    for family, path in _families(plan, root):
+        name = family["name"]
+        with Image.open(path) as source:
             sheet = source.convert("RGBA")
         if sheet.getchannel("A").getextrema()[0] != 0:
             raise ValueError(f"Expected a transparent sheet for {name}")
-        names = set()
         for item in family["objects"]:
-            label = _name(item)
-            if label in names or item["plane"] not in PLANES:
-                raise ValueError(
-                    "Use a unique object name and background or foreground"
-                )
-            names.add(label)
+            label = item["name"]
             rect = _source_rect(sheet.size, family.get("grid"), item)
             sprite, guide, placed = _place(sheet.crop(rect), item, image.size)
             folder = Path(f"{len(entries) + 1:03d}")
@@ -135,8 +200,6 @@ def _prepare(plan, root, out, destination):
                     "guide_hash": _digest(out / folder / "guide.png"),
                 }
             )
-    if not entries:
-        raise ValueError("Include at least one object family")
     preview = planes["background"]
     preview.alpha_composite(image)
     preview.alpha_composite(planes["foreground"])
@@ -162,11 +225,12 @@ def sheet(args):
     with TemporaryDirectory(dir=out.parent) as folder:
         temp = Path(folder) / "result"
         temp.mkdir()
-        _prepare(plan, args.plan.resolve().parent, temp, out)
+        prepare = _requests if args.prepare else _prepare
+        prepare(plan, args.plan.resolve().parent, temp, out)
         if out.exists():
             out.rmdir()
         temp.rename(out)
-    print(out / "layout.json")
+    print(out / ("requests.json" if args.prepare else "layout.json"))
 
 
 def _scoped(event, prefix):
@@ -261,6 +325,11 @@ def register(sub):
         "sheet", help="crop object sheets and place guides on the completed canvas"
     )
     cmd.add_argument("plan", type=Path)
+    cmd.add_argument(
+        "--prepare",
+        action="store_true",
+        help="prepare image-generation inputs instead of cutting sheets",
+    )
     cmd.add_argument("-o", "--out", type=Path, required=True)
 
     cmd = sub.add_parser(
