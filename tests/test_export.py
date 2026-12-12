@@ -101,3 +101,27 @@ def test_pen_up_requires_new_action():
     art = Drawing(30, 30)
     with pytest.raises(ValueError, match="pen-down"):
         art.layer("two").stroke("M1 1L10 1 M15 1L25 1", "#000", 2)
+
+
+def test_short_mp4_target_keeps_every_pen_lift_and_motion(tmp_path):
+    art = Drawing(120, 60)
+    ink = art.layer("ink")
+    ink.stroke("M10 15H110", "#111111", 8, pressure=[0.75, 1, 0.8])
+    ink.stroke("M110 45H10", "#111111", 8)
+    path = tmp_path / "sweep.mp4"
+    width, height, count = save_movie(art, path, fps=4, seconds=0.5)
+    stream = imageio_ffmpeg.read_frames(str(path))
+    next(stream)
+    frames = list(stream)
+    assert (width, height, count) == (120, 60, len(frames))
+    # Five exposures per stroke even though the request budget is two frames.
+    motion = frames[4:-12]
+    assert len(motion) == 10
+
+    def ink_at(frame, x, y):
+        return frame[3 * (y * width + x)] < 90
+
+    assert ink_at(motion[0], 15, 15) and not ink_at(motion[0], 90, 15)
+    assert ink_at(motion[4], 105, 15) and not ink_at(motion[4], 105, 45)
+    assert ink_at(motion[5], 105, 45) and not ink_at(motion[5], 15, 45)
+    assert ink_at(motion[-1], 15, 45)
