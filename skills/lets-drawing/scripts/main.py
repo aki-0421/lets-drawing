@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 import batch
 import cleanup
+import ink_check
 import merge
 import objects
 import points
@@ -167,6 +168,7 @@ def main():
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
+    ink_check.register(sub)
     args = parser.parse_args()
     if args.command == "compose":
         return objects.compose(args)
@@ -178,6 +180,8 @@ def main():
         return pose_refs.prepare(args)
     if args.command == "suggest":
         return points.suggest(args)
+    if args.command == "ink-check":
+        return ink_check.check(args)
     if args.command == "batch":
         return batch.batch(args)
     if args.command == "preview" and args.try_blend:

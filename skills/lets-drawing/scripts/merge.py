@@ -83,6 +83,8 @@ def _conflicts(loser, winner, independent=False):
             end == len(t)
             and min(np.linalg.norm(p[-1] - q[0]), np.linalg.norm(p[-1] - q[-1])) < 0.01
         )
+        if independent and shared_tip and coverage <= 3:
+            continue
         if shared_tip and not entire and coverage < 0.35 * (length[-1] - length[0]):
             continue
         if at_end and not entire and min(coverage, travel) <= max(2, 2 * pad):

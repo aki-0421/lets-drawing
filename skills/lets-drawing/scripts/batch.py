@@ -190,6 +190,18 @@ def _stroke(art, item, pages, default_page):
     art.events[-1]["priority"] = item["priority"]
     if "line" in item:
         art.events[-1]["rough_line"] = item["line"]
+    if "covers" in item:
+        keys = item["covers"]
+        if (
+            "line" in item
+            or not isinstance(keys, list)
+            or not keys
+            or not all(isinstance(k, str) for k in keys)
+        ):
+            raise ValueError(
+                "Use covers with manual points and one line ID per visible piece"
+            )
+        art.events[-1]["covers"] = keys
     if contacts:
         art.events[-1]["contacts"] = contacts
     if "edge" in item:
