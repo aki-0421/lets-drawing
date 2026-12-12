@@ -3,6 +3,7 @@
 from itertools import pairwise
 
 import numpy as np
+from bezier import samples
 from curves import stabilize_points
 
 
@@ -58,6 +59,50 @@ class SharpTurn(ValueError):
         super().__init__(
             f"Sharp turn on {key} at {bends[0]['at']}. Split into {len(bends) + 1} separate strokes"
         )
+
+
+class ReverseBend(SharpTurn):
+    def __init__(self, key, point, before, after):
+        self.report = {
+            "line": key,
+            "reason": "reverse_bend",
+            "at": point.round(3).tolist(),
+            "incoming": round(float(before), 1),
+            "outgoing": round(float(after), 1),
+        }
+        ValueError.__init__(
+            self,
+            f"Reverse bend on {key} at {self.report['at']}. "
+            "Reselect points clear of the junction or draw the other branch separately",
+        )
+
+
+def check_bends(spans, key):
+    """Reject a short contrary turn on the fitted pen, including either tip."""
+    _, xy, arc = samples(spans, 0.4)
+    if arc[-1] < 10:
+        return
+    # Uniform arc length makes the test independent of knots and pen speed.
+    t = np.linspace(0, arc[-1], int(np.ceil(2 * arc[-1])) + 1)
+    p = np.column_stack([np.interp(t, arc, x) for x in xy.T])
+    dx, dy = np.gradient(p, axis=0).T
+    theta = np.degrees(np.unwrap(np.arctan2(dy, dx)))
+    for direction in (1, -1):
+        heading = theta[::direction]
+        lead = heading - np.interp(t - 24, t, heading)
+        turn = np.interp(t + 8, t, heading) - heading
+        # A sign change alone is normal for an S. Require an established
+        # bend and a concentrated rotation in the opposite direction.
+        bad = (
+            (t >= 6)
+            & (t <= t[-1] - 2.5)
+            & (lead * turn < 0)
+            & (abs(lead) >= 8)
+            & (abs(turn) >= 14)
+        )
+        if bad.any():
+            i = np.argmax(np.where(bad, abs(turn), 0))
+            raise ReverseBend(key, p[::direction][i], lead[i], turn[i])
 
 
 def segment(path, key, part=None):

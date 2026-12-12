@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from bezier import samples
 from drawing import Drawing
-from junctions import prepare
+from junctions import CLEARANCE, Junctions, overdraw, prepare
 from linework import continuations, detect, simplify
 from PIL import Image, ImageDraw, ImageFont
 from turns import split_runs
@@ -40,18 +40,25 @@ def candidates(alpha, box, step=5, tolerance=0.55, *, tone=None, threshold=205):
     return _page(split_runs(runs)[0], box, step, tolerance)
 
 
-def _page(paths, box, step, tolerance, shapes=None):
+def _page(paths, box, step, tolerance, junctions=None, hits=None):
     x0, y0, x1, y1 = box
+    junctions = junctions or Junctions(paths)
     coords = {}
     ids = {}
     lines = {}
+    cuts = {}
+    for hit in (hits or {}).values():
+        # Keep a deliberately split corner addressable on both sections.
+        if len({key.split(".")[0] for key in hit["lines"]}) > 1:
+            for name in hit["lines"]:
+                cuts.setdefault(name, []).append(hit["at"])
     for name, raw in paths.items():
         if np.any(raw.max(axis=0) < [x0, y0]) or np.any(raw.min(axis=0) >= [x1, y1]):
             continue
-        points = simplify(raw, step, tolerance)
-        if shapes and name in shapes:
-            p = shapes[name]
-            points[0], points[-1] = p[0, 0], p[-1, -1]
+        points = simplify(junctions.support(raw, [name]), step, tolerance)
+        points = points[junctions.clear(points.round(3), [name])]
+        for cut in cuts.get(name, ()):
+            points = points[np.linalg.norm(points.round(3) - cut, axis=1) > CLEARANCE]
         selected = []
         for x, y in points:
             if x0 <= x < x1 and y0 <= y < y1:
@@ -59,13 +66,14 @@ def _page(paths, box, step, tolerance, shapes=None):
                 point = ids.setdefault(key, len(ids) + 1)
                 coords[str(point)] = list(key)
                 selected.append(point)
-        if selected:
+        inside = np.all((raw >= [x0, y0]) & (raw < [x1, y1]), axis=1)
+        if selected or inside.any():
             lines[name] = {
                 "points": selected,
                 "source_ends": raw[[0, -1]].round(3).tolist(),
                 "samples": [f"{name}#{i}" for i in range(len(selected))],
                 "parent": name.split(".")[0],
-                "partial": len(selected) != len(points),
+                "partial": not inside.all(),
                 "box": [
                     *np.floor(raw.min(axis=0)).astype(int).tolist(),
                     *np.ceil(raw.max(axis=0)).astype(int).tolist(),
@@ -95,8 +103,10 @@ def line_map(view, coords, lines, box, zoom, shapes, *, number=False):
         if number:
             for j, xy in enumerate(pts):
                 tags[f"{name}#{j}"] = xy
-        else:
+        elif pts:
             tags[name] = pts[len(pts) // 2]
+        elif name in shapes:
+            tags[name] = path[len(path) // 2]
     return labels(view, tags, box, zoom, "#233653")
 
 
@@ -157,6 +167,14 @@ def labels(image, coords, box, zoom, color):
 def intersection_map(view, shapes, hits, unresolved, box, zoom):
     draw = ImageDraw.Draw(view)
     for spans in shapes.values():
+        for extra in overdraw(spans)[[0, -1]]:
+            _, p, _ = samples(extra[None])
+            draw.line(
+                list(map(tuple, (p - box[:2]) * zoom)),
+                fill="#d65a31",
+                width=max(1, zoom // 2),
+            )
+    for spans in shapes.values():
         _, p, _ = samples(spans)
         draw.line(
             list(map(tuple, (p - box[:2]) * zoom)),
@@ -177,9 +195,10 @@ def suggest(args):
     paths = detect(alpha, 255 - np.asarray(gray), args.threshold)
     runs = {f"L{i}": p for i, p in enumerate(paths, 1)}
     runs, splits = split_runs(runs)
-    shapes, hits, unresolved = prepare(runs, split=True)
-    coords, lines = _page(runs, box, args.step, args.curve_error, shapes)
-    if not coords:
+    junctions = Junctions(runs)
+    shapes, hits, unresolved = prepare(runs, split=True, junctions=junctions)
+    coords, lines = _page(runs, box, args.step, args.curve_error, junctions, hits)
+    if not lines:
         raise ValueError("No ink found in this crop")
     zoom = args.zoom or (3 if args.crop else 1)
     view = enlarge(gray, box, zoom)
@@ -232,7 +251,8 @@ def suggest(args):
     line_map(view.copy(), coords, lines, box, zoom, shapes).save(out / "lines.png")
     data = {
         "source": digest,
-        "detector": 3,
+        "detector": 4,
+        "junction_clearance": CLEARANCE,
         "size": gray.size,
         "box": box,
         "points": coords,
@@ -249,7 +269,7 @@ def suggest(args):
             {
                 key: runs[key]
                 for key, row in lines.items()
-                if not row["partial"] and key == row["parent"]
+                if key in shapes and not row["partial"] and key == row["parent"]
             }
         ),
         "threshold": args.threshold,

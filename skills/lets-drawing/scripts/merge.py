@@ -199,12 +199,17 @@ class InkMerge:
         self.record(trigger)
         return hits
 
-    def stroke(self, event, apply, pending=()):
+    def stroke(self, event, apply, pending=(), *, lift=None):
         # Explicit trims are resolved first, at the same pen lift.
         self.record(event)
+        if lift is not None:
+            # Both sides of a joined tip become final at the second lift.
+            self.record(lift)
         # Pairs scheduled for a layer merge are resolved once, using that
         # decision. Explicit occlusion trims have already selected the winner.
         covered = {c["back"] for c in event.get("trims", [])}
+        if lift is not None:
+            covered.add(lift["pen_id"])
         existing = [
             e
             for e in self.marks.values()
@@ -213,7 +218,7 @@ class InkMerge:
             and frozenset((self.names.get(e["layer"], e["layer"]), event["layer"]))
             not in pending
         ]
-        return self.resolve([event], existing, event["priority"], event, apply)
+        return self.resolve([event], existing, event["priority"], lift or event, apply)
 
     def layers(self, source, target, priority):
         if priority not in PRIORITIES:

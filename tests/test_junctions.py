@@ -107,3 +107,175 @@ def test_suggestion_solves_junctions_before_batch_and_can_select_one_line(
         assert np.array_equal(
             np.array(row["controls"]).reshape(-1, 4, 2), data["curves"][row["line"]]
         )
+
+
+@pytest.mark.parametrize("through", [False, True])
+def test_junction_landmarks_are_clear_even_in_an_isolated_crop(
+    tmp_path, monkeypatch, through
+):
+    from points import candidates
+
+    pic = Image.new("L", (125, 100), 255)
+    pen = ImageDraw.Draw(pic)
+    pen.line((10, 40, 110, 40), 0)
+    pen.line((60, 10 if through else 40, 60, 90), 0)
+    pic.save(tmp_path / "guide.png")
+    coords, _ = candidates(255 - np.asarray(pic), (0, 0, *pic.size), step=2)
+    assert all(
+        np.linalg.norm(np.subtract(p, [60.5, 40.5])) > 5 for p in coords.values()
+    )
+
+    def suggest(*options):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "main",
+                "suggest",
+                str(tmp_path / "guide.png"),
+                "--step",
+                "2",
+                "-o",
+                str(tmp_path / "page"),
+                *options,
+            ],
+        )
+        main()
+        return json.loads((tmp_path / "page/points.json").read_text())
+
+    page = suggest()
+    hit = page["intersections"]["J1"]
+    assert hit["kind"] == ("cross" if through else "T")
+    for key in hit["lines"]:
+        row = page["lines"][key]
+        assert row["points"] and not row["partial"]
+        assert all(
+            np.linalg.norm(np.subtract(page["points"][str(i)], hit["at"])) > 5
+            for i in row["points"]
+        )
+    selected = suggest("--line", hit["lines"][0], "--crop", "57", "37", "7", "7")
+    assert not selected["points"]
+    assert selected["lines"][hit["lines"][0]]["partial"]
+
+
+def tip_plan(tmp_path, first, second, **options):
+    from points import read_rough
+
+    rough = tmp_path / "ink.png"
+    pic = Image.new("L", (180, 130), 255)
+    ImageDraw.Draw(pic).line((10, 60, 120, 60), 0)
+    pic.save(rough)
+    page = {"size": pic.size, "source": read_rough(rough, 205)[2], "points": {}}
+    (tmp_path / "page.json").write_text(json.dumps(page))
+    return {
+        "stage": "locks",
+        "rough": "ink.png",
+        "pages": {"p": "page.json"},
+        "defaults": {"layer": "hair", "width": 2, "color": "#000000"},
+        "strokes": [
+            {"id": "a", "points": first, "priority": "new"},
+            {"id": "b", "points": second, "priority": "new", **options},
+        ],
+        "finish": True,
+    }
+
+
+@pytest.mark.parametrize("side", ["start", "end"])
+def test_long_sweeps_are_cut_together_at_actual_hit_on_second_lift(tmp_path, side):
+    from bezier import samples
+    from drawing import Drawing
+    from overlap import _controls
+    from render import Renderer, rgba
+
+    a = [[20, 60], [90, 60]]
+    b = [[100, 10], [100, 52]]
+    if side == "start":
+        a.reverse()
+    plan = tip_plan(tmp_path, a, b, join={"with": "a", "other": side, "near": [95, 72]})
+    art, report = draw_plan(plan, tmp_path)
+    assert art.anchors["a." + side] == art.anchors["b.end"] == [100, 60]
+    assert not report["merged"]
+    assert len(report["fits"][-1]["trims"]) == 2
+    pens = [e for e in art.events if "pen_id" in e]
+    assert not pens[0].get("trims")
+    for pen, cut in zip(pens, pens[-1]["trims"], strict=True):
+        assert cut["back"] == pen["pen_id"]
+        assert cut["tip"] == [100, 60]
+        assert samples(_controls(pen))[2][-1] == pytest.approx(
+            1.5 * samples(_controls(cut["pieces"][0]))[2][-1], abs=0.01
+        )
+    pos = art.events.index(pens[1])
+    r = Renderer(art, hidden=["清書用下絵"]).advance(pos)
+    assert r.preview().getpixel((125, 60))[3] > 200
+    frame = rgba(r.in_progress(1))
+    assert frame.getpixel((100, 76))[3] > 200 and frame.getpixel((125, 60))[3] > 200
+    result = r.advance().preview()
+    assert result.getpixel((125, 60))[3] == result.getpixel((100, 76))[3] == 0
+    assert result.getpixel((100, 60))[3] > 200
+    art.save(tmp_path / "out.json")
+    assert (
+        Renderer(Drawing.load(tmp_path / "out.json")).advance().preview().tobytes()
+        == result.tobytes()
+    )
+
+
+def test_no_join_by_proximity_and_no_merge_for_separate_arms(tmp_path):
+    from bezier import samples, subcurve
+    from overlap import _controls
+
+    plan = tip_plan(
+        tmp_path,
+        [[10, 20], [50, 27], [100, 31]],
+        [[10, 24], [50, 31], [100, 35]],
+        separate=["a"],
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    for mark in (e for e in art.events if "pen_id" in e):
+        assert "trims" not in mark
+        a = _controls(mark)
+        full = _controls(mark["motion"])
+        assert np.allclose(subcurve(full, *mark["motion"]["visible"]), a)
+        assert samples(full)[2][-1] / samples(a)[2][-1] == pytest.approx(1.5, abs=0.001)
+    row = plan["strokes"][1]
+    row["points"] = [[10, 21], [50, 28], [100, 32]]
+    with pytest.raises(ValueError, match="visible gap"):
+        draw_plan(plan, tmp_path, allow_merge=True)
+    row.pop("separate")
+    row["join"] = {"with": "a"}
+    with pytest.raises(ValueError, match="No crossing"):
+        draw_plan(plan, tmp_path, allow_merge=True)
+
+
+def test_reverse_fold_fails_before_output_but_gentle_s_survives(tmp_path, monkeypatch):
+    from bezier import fit_run
+    from turns import ReverseBend, check_bends
+
+    x = np.arange(0, 136, 2)
+    check_bends(fit_run(np.column_stack([x, 16 * np.sin(x / 24)]))[0], "gentle")
+    points = [
+        [25, 10],
+        [26, 25],
+        [30, 40],
+        [37, 53],
+        [47, 64],
+        [50, 69],
+        [50, 75],
+        [48, 80],
+    ]
+    plan = tip_plan(tmp_path, points, [[0, 4], [90, 4]])
+    plan["strokes"][0]["fit_error"] = 0.35
+    file = tmp_path / "plan.json"
+    out = tmp_path / "fail"
+    for _ in range(2):
+        file.write_text(json.dumps(plan))
+        monkeypatch.setattr(
+            sys, "argv", ["main", "batch", str(file), "-o", str(out), "--merge"]
+        )
+        with pytest.raises(ReverseBend, match="Reverse bend on a"):
+            main()
+        info = json.loads((out / "turns.json").read_text())
+        assert (
+            info["reason"] == "reverse_bend" and info["incoming"] * info["outgoing"] < 0
+        )
+        assert not (out / "ink.json").exists()
+        points.reverse()

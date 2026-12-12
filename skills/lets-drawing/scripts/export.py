@@ -121,8 +121,10 @@ def playback(renderer, offsets):
         count = sum(1 for _ in run)
         renderer.advance(end - 1)
         if end - 1 in renderer.centers:
+            # Keep a frame of the full sweep before the pen lift clips its ends.
+            motion = "motion" in renderer.drawing.events[end - 1]
             for k in range(1, count):
-                yield renderer.in_progress(k / count), 1
+                yield renderer.in_progress(k / (count - int(motion))), 1
             count = 1
         yield renderer.advance(end).snapshot(), count
 
@@ -145,6 +147,8 @@ def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
     for i, event in enumerate(drawing.events, 1):
         if event["op"] == "guide":
             spans[i] = max(1, round(fps * 0.6))
+        if "motion" in event:
+            spans[i] += 1
     offsets = timeline(drawing.events, frames, spans)
     if frames is not None and len(offsets) > frames:
         print(f"Extended to {len(offsets)} drawing frames to preserve all strokes.")

@@ -7,17 +7,17 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bezier import fit_run, reviewed_fit, samples
+from bezier import crossings, fit_run, reviewed_fit, samples
 from curves import path_data, stabilize_points
 from drawing import Drawing
-from junctions import extend, prepare
+from junctions import CLEARANCE, Junctions, extend, joined_tip, pen_motion, prepare
 from linework import connect, detect
 from merge import PRIORITIES, Conflict, InkMerge, layer_names
-from overlap import _controls, trim
+from overlap import _controls, remove_interval, trim
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
-from turns import SharpTurn, segment
+from turns import SharpTurn, check_bends, segment, split_runs
 
 
 def _start(art, alpha, digest, threshold):
@@ -100,7 +100,7 @@ def _defer_face(art, plan, pages, group, assigned):
                 )
 
 
-def _resolve(ref, pages, anchors, page):
+def _resolve(ref, pages, anchors, page, *, hint=False):
     if isinstance(ref, list):
         if len(ref) != 2 or not all(math.isfinite(v) for v in ref):
             raise ValueError(f"Bad coordinate: {ref}")
@@ -123,39 +123,120 @@ def _resolve(ref, pages, anchors, page):
             raise ValueError(f"Unknown line sample {key}")
         key = str(row["points"][int(sequence)])
     if page in pages and key in pages[page].get("intersections", {}):
-        return pages[page]["intersections"][key]["at"]
+        hit = pages[page]["intersections"][key]
+        if not hint and hit["kind"] != "tip":
+            raise ValueError(f"Use {key} only as a contact or trim hint")
+        return hit["at"]
     if page not in pages or key not in pages[page]["points"]:
         raise ValueError(f"Unknown candidate {page}:{key}")
     return pages[page]["points"][key]
+
+
+def _visible(art, mark):
+    return next(
+        (
+            cut["pieces"]
+            for event in reversed(art.events)
+            for cut in reversed(event.get("trims", []))
+            if cut["back"] == mark["pen_id"]
+        ),
+        [mark],
+    )
 
 
 def _contact(art, ref, pages, page):
     mark = next((e for e in art.events if e.get("pen_id") == ref["on"]), None)
     if not mark:
         raise ValueError(f"Draw the foreground stroke {ref['on']} first")
-    visible = next(
-        (
-            cut["pieces"]
-            for event in reversed(art.events)
-            for cut in reversed(event.get("trims", []))
-            if cut["back"] == ref["on"]
-        ),
-        [mark],
-    )
+    visible = _visible(art, mark)
     if not visible:
         raise ValueError("The contact target is already hidden")
-    near = _resolve(ref["near"], pages, art.anchors, page)
+    near = _resolve(ref["near"], pages, art.anchors, page, hint=True)
     current = layer_names(art.events).get(mark["layer"], mark["layer"])
     return [_controls(piece) for piece in visible], near, current
 
 
-def _selection(item, page, runs):
+def _paired_tips(strokes):
+    """Decide which end to exclude from each fit before either pen goes down."""
+    paired = {}
+    for row in strokes:
+        if "join" not in row:
+            continue
+        spec = row["join"]
+        if not isinstance(spec, dict) or not spec.get("with"):
+            raise ValueError("Name the earlier stroke in join.with")
+        for name, side in ((spec["with"], "other"), (row["id"], "self")):
+            if not isinstance(name, str) or name in paired:
+                raise ValueError("Choose two distinct, unpaired strokes per tip")
+            end = spec.get(side, "end")
+            if end not in ("start", "end"):
+                raise ValueError("Select start or end on each side of a tip join")
+            paired[name] = 0 if end == "start" else -1
+    return paired
+
+
+def _join(art, first, second, spec, parts, near):
+    part = spec.get("part")
+    layers = {first["layer"], second["layer"]}
+    if (part is None and len(layers) != 1) or (
+        part is not None and not layers.issubset(parts.get(part, []))
+    ):
+        raise ValueError("Join tips on one layer or name their group in join_parts")
+    sides = [spec.get("other", "end"), spec.get("self", "end")]
+    pens = (first, second)
+    curves = []
+    for pen, side in zip(pens, sides):
+        if any(
+            c["back"] == pen["pen_id"] for e in art.events for c in e.get("trims", [])
+        ):
+            raise ValueError("Join the original pen strokes before other trims")
+        c = _controls(pen)
+        curves.append(c if side == "end" else c[::-1, ::-1])
+    xy, a, b = joined_tip(*curves, near)
+    cuts = []
+    for pen, side, curve in zip(pens, sides, (a, b)):
+        if side == "start":
+            curve = curve[::-1, ::-1]
+        check_bends(curve.round(3), pen["pen_id"])
+        # The first stroke stays long until the second pen lifts. Record
+        # both restrictions on that event for playback and later edits.
+        pen["motion"] = pen_motion(curve, side)
+        pen["path"] = pen["motion"]["path"]
+        left, right = pen["motion"]["visible"]
+        interval = (0, left) if side == "start" else (right, 1)
+        cut = remove_interval(art, second, pen, *interval)
+        second["trims"][-1]["tip"] = cut["tip"] = xy.round(3).tolist()
+        cuts.append(cut)
+    return cuts
+
+
+def _separate(art, mark, others):
+    if not isinstance(others, list) or not others:
+        raise ValueError("List the earlier strokes to keep separate")
+    for name in others:
+        prior = next((e for e in art.events if e.get("pen_id") == name), None)
+        if prior is None or prior is mark:
+            raise ValueError(f"Draw {name} before checking separate tips")
+        for piece in _visible(art, prior):
+            a, b = _controls(mark), _controls(piece)
+            p, q = (samples(c, 0.2)[1].astype(np.float32) for c in (a, b))
+            distance = cv2.batchDistance(p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1)[0]
+            if (
+                crossings(a, b)
+                or distance.min() <= (mark["width"] + prior["width"]) / 2
+            ):
+                raise ValueError(
+                    f"{name} / {mark['pen_id']}: redraw separate edges with a visible gap"
+                )
+
+
+def _selection(item, page, runs, junctions, tip):
     if sum(k in item for k in ("line", "lines", "points")) != 1:
         raise ValueError("Use one of line, lines or points per pen action")
     if "segment" in item and "line" not in item:
         raise ValueError("Select a segment of one line")
     if "points" in item:
-        return item["points"]
+        return list(item["points"]), None, []
     keys = item["lines"] if "lines" in item else [item["line"]]
     if (
         not page
@@ -165,6 +246,7 @@ def _selection(item, page, runs):
     ):
         raise ValueError("Choose unique lines and a single source page")
     paths = []
+    names = []
     for name in keys:
         parent, dot, suffix = name.partition(".")
         if dot and ("segment" in item or not suffix.isdigit()):
@@ -177,21 +259,27 @@ def _selection(item, page, runs):
         row = page.get("lines", {}).get(lookup)
         if not row or row["partial"]:
             raise ValueError(f"Choose complete line {lookup} from a full page")
-        chosen = [page["points"][str(k)] for k in row["points"]]
-        if not np.allclose(
-            raw[[0, -1]], row.get("source_ends", [chosen[0], chosen[-1]]), atol=0.001
-        ):
+        ends = row.get("source_ends")
+        if ends is None:
+            ends = [page["points"][str(row["points"][i])] for i in (0, -1)]
+        if not np.allclose(raw[[0, -1]], ends, atol=0.001):
             raise ValueError(f"Stale selection {lookup}. Run suggest again")
         paths.append(raw)
-    # Recover the full subpixel evidence after the artist has selected the
-    # runs. Filter across joins once, without pinning interior junctions.
+        names.append(lookup)
     joined = connect(paths)
-    if len(paths) > 1:
-        segment(joined, item["id"])
-    p = stabilize_points(joined, 2.3)
     if item.get("reverse"):
-        p = p[::-1]
-    return p.round(3).tolist()
+        joined = joined[::-1]
+    interior = junctions.support(joined, names)
+    if tip is not None:
+        # Neither edge may use the shared skeleton pixel as its destination.
+        delta = np.linalg.norm(interior - joined[tip], axis=1)
+        interior = interior[delta > min(CLEARANCE, delta.max() / 4)]
+        if len(interior) < 2:
+            raise ValueError("Select two interior positions for each side of the tip")
+    if len(paths) > 1:
+        segment(interior, item["id"])
+    p = stabilize_points(interior, 2.3)
+    return p.round(3).tolist(), joined, names
 
 
 def _check_chord(points, pages):
@@ -220,7 +308,7 @@ def _check_chord(points, pages):
         )
 
 
-def _stroke(art, item, pages, default_page, runs, shapes):
+def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     name = item["id"]
     if (
         not isinstance(name, str)
@@ -230,14 +318,19 @@ def _stroke(art, item, pages, default_page, runs, shapes):
     ):
         raise ValueError(f"Each stroke needs a unique id: {name!r}")
     page = item.get("page", default_page)
-    refs = _selection(item, pages.get(page), runs)
-    refs = list(refs)
+    refs, raw, names = _selection(item, pages.get(page), runs, junctions, tip)
     for option, side in (("start_on", 0), ("end_on", -1)):
         if option in item:
             ref = item[option]
             if isinstance(ref, str):
                 ref = {"on": ref}
-            refs[side] = {"near": refs[side], **ref}
+            if names and junctions.contact(raw[side], names):
+                # The last reliable position is already clear of the contact.
+                refs.insert(
+                    0 if side == 0 else len(refs), {"near": raw[side].tolist(), **ref}
+                )
+            else:
+                refs[side] = {"near": refs[side], **ref}
     points, contacts, pending_joins, inputs = [], [], [], []
     for i, ref in enumerate(refs):
         if isinstance(ref, dict):
@@ -257,11 +350,14 @@ def _stroke(art, item, pages, default_page, runs, shapes):
     if len(points) < 2:
         raise ValueError("Specify at least two interior positions for the extension")
     try:
-        if "line" in item or "lines" in item:
-            key = item.get("line", "")
-            if "segment" in item:
-                key += f".{item['segment']}"
-            if key in shapes and "fit_error" not in item and not pending_joins:
+        if names:
+            key = names[0] if len(names) == 1 else None
+            if (
+                key in shapes
+                and "fit_error" not in item
+                and not pending_joins
+                and tip is None
+            ):
                 spans = shapes[key]
                 if item.get("reverse"):
                     spans = spans[::-1, ::-1]
@@ -275,6 +371,10 @@ def _stroke(art, item, pages, default_page, runs, shapes):
                 )[0][:, 0]
             else:
                 spans, errors = fit_run(points, item.get("fit_error", 0.65))
+                skip = [0 if i == 0 else -1 for i, *_ in pending_joins]
+                if tip is not None:
+                    skip.append(tip)
+                spans, _ = junctions.finish(spans, raw, names, shapes, skip)
             rejected = None
         else:
             _check_chord(points, pages)
@@ -303,6 +403,11 @@ def _stroke(art, item, pages, default_page, runs, shapes):
                     "index": i,
                 }
             )
+        check_bends(spans.round(3), name)
+        if tip is not None and any(
+            (0 if i == 0 else -1) == tip for i, *_ in pending_joins
+        ):
+            raise ValueError("Do not pin a tip to a separate contact")
     except SharpTurn:
         raise
     except ValueError as exc:
@@ -331,6 +436,7 @@ def _stroke(art, item, pages, default_page, runs, shapes):
         opacity=item.get("opacity", 1),
     )
     art.events[-1]["pen_id"] = name
+    art.events[-1]["motion"] = pen_motion(spans)
     art.events[-1]["priority"] = item["priority"]
     if "line" in item:
         parent, dot, suffix = item["line"].partition(".")
@@ -375,7 +481,9 @@ def _stroke(art, item, pages, default_page, runs, shapes):
     cuts = []
     for spec in item.get("trim", []):
         near = (
-            _resolve(spec["near"], pages, art.anchors, page) if "near" in spec else None
+            _resolve(spec["near"], pages, art.anchors, page, hint=True)
+            if "near" in spec
+            else None
         )
         cuts.append(trim(art, art.events[-1], spec, near))
     excluded = []
@@ -430,14 +538,16 @@ def draw_plan(plan, root, allow_merge=False):
     assigned = set()
     for group in ("eye_paint", "brow_paint"):
         _defer_face(art, plan, pages, group, assigned)
-    runs, shapes = {}, {}
+    runs, shapes, junctions = {}, {}, None
     if any("line" in row or "lines" in row for row in plan["strokes"]):
         runs = {
             f"L{i}": p
             for i, p in enumerate(detect(alpha, 255 - np.asarray(gray), threshold), 1)
         }
     if runs:
-        shapes, _, _ = prepare(runs)
+        parts, _ = split_runs(runs)
+        junctions = Junctions(parts)
+        shapes, _, _ = prepare(parts, split=True, junctions=junctions)
     old = set(art.anchors)
     for key, ref in plan.get("anchors", {}).items():
         if key in art.anchors:
@@ -460,6 +570,8 @@ def draw_plan(plan, root, allow_merge=False):
     pending = {
         frozenset([pair["from"], pair["into"]]) for pair in plan.get("merges", [])
     }
+    paired = _paired_tips(plan["strokes"])
+    waiting = {}
     for row in plan["strokes"]:
         if row.get("priority") not in PRIORITIES:
             raise ValueError(
@@ -477,9 +589,38 @@ def draw_plan(plan, root, allow_merge=False):
             if owners[edge] != item["layer"]:
                 skipped.append({"id": item["id"], "edge": edge, "owner": owners[edge]})
                 continue
-        fits.append(_stroke(art, item, pages, default, runs, shapes))
+        tip = paired.get(item["id"])
+        fits.append(_stroke(art, item, pages, default, runs, shapes, junctions, tip))
         event = art.events[-1]
+        if "separate" in item:
+            _separate(art, event, item["separate"])
+        if "join" in item:
+            spec = item["join"]
+            other = waiting.pop(spec["with"], None)
+            if other is None:
+                raise ValueError(
+                    "Choose an earlier, unpaired stroke in this batch for join"
+                )
+            near = (
+                _resolve(
+                    spec["near"],
+                    pages,
+                    art.anchors,
+                    item.get("page", default),
+                    hint=True,
+                )
+                if "near" in spec
+                else None
+            )
+            cuts = _join(art, other, event, spec, plan.get("join_parts", {}), near)
+            fits[-1]["trims"].extend(cuts)
+            merged.extend(engine.stroke(other, allow_merge, pending, lift=event))
+        elif item["id"] in paired:
+            waiting[item["id"]] = event
+            continue
         merged.extend(engine.stroke(event, allow_merge, pending))
+    if waiting:
+        raise ValueError(f"Missing second stroke for {sorted(waiting)}")
     for join in plan.get("merges", []):
         if join.get("priority") not in PRIORITIES:
             raise ValueError(f"Choose a merge priority for {join['from']}")
@@ -558,7 +699,11 @@ def batch(args):
         order[source] = order[target]
     for event in art.events:
         for cut in event.get("trims", []):
-            if "auto" not in cut and order[cut["layer"]] > order[event["layer"]]:
+            if (
+                "auto" not in cut
+                and "tip" not in cut
+                and order[cut["layer"]] > order[event["layer"]]
+            ):
                 raise ValueError(f"Place {event['layer']} in front of {cut['layer']}")
         for c in event.get("contacts", []):
             if order[c["front"]] < order[event["layer"]]:

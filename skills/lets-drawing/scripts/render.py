@@ -157,11 +157,18 @@ class Renderer:
             if e["op"] not in ("paint", "guide"):
                 continue
             if "width" in e:
-                self.centers[index] = centerline(e)
-                path = stroke_path(e, self.centers[index])
+                visible = centerline(e)
+                path = stroke_path(e, visible)
+                self.centers[index] = (
+                    centerline(e["motion"]) if "motion" in e else visible
+                )
             else:
                 path = geometry(e)
             left, t, r, b = path.getBounds()
+            if "motion" in e:
+                left, t, r, b = union(
+                    (left, t, r, b), tuple(self.centers[index].getBounds())
+                )
             pad = 2 + (e.get("width", e.get("guide_width", 0)) + 4 * e["blur"]) * scale
             box = intersect(
                 self.full,
@@ -338,7 +345,7 @@ class Renderer:
     def in_progress(self, progress):
         """Show a prefix of the current stroke without changing the history."""
         index = self.cursor
-        if index not in self.centers or not 0 < progress < 1:
+        if index not in self.centers or not 0 < progress <= 1:
             raise ValueError("Expected a partial pen stroke")
         event = self.drawing.events[index]
         layer = self.layers[event["layer"]]
@@ -357,7 +364,7 @@ class Renderer:
             (
                 cut
                 for cut in reversed(event.get("trims", []))
-                if cut["back"] == event.get("pen_id")
+                if cut["back"] == event.get("pen_id") and "tip" not in cut
             ),
             None,
         )

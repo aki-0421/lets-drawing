@@ -11,10 +11,12 @@ import numpy as np
 from bezier import fit_run, has_loop
 from brush import centerline
 from curves import path_data, sample_path, smooth_path, stabilize_points
+from junctions import pen_motion
 from merge import layer_names
 from overlap import _controls
 from PIL import Image, ImageDraw
 from regions import Regions
+from turns import check_bends
 
 
 @dataclass
@@ -295,8 +297,10 @@ def _join_cubic(art, mark, issue):
         curve[-1, 2:] += target - curve[-1, -1]
     if has_loop(np.round(curve, 3)):
         raise ValueError(f"Moving {key} would create a loop. Reselect the points")
+    check_bends(curve.round(3), mark["pen_id"])
     art.anchors[key] = target.tolist()
     mark["path"] = path_data(curve)
+    mark["motion"] = pen_motion(curve)
     if mark.get("pressure"):
         mark["pressure"] = list(mark["pressure"])
         mark["pressure"][end] = max(
@@ -341,7 +345,9 @@ def repair(art, issues, radius):
             points = sample_path(centerline(e))
             if "pen_id" in e:
                 spans, _ = fit_run(stabilize_points(points, radius))
+                check_bends(spans.round(3), e["pen_id"])
                 e["path"] = path_data(spans)
+                e["motion"] = pen_motion(spans)
             else:
                 e["path"] = smooth_path(points, stabilize=radius)
         elif kind == "gap":
