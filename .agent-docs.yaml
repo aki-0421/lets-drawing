@@ -1,0 +1,12 @@
+version: 1
+documents:
+  roots:
+    - .
+  include:
+    - docs/
+  exclude:
+    - node_modules/**
+    - .context/**
+    - tmp/**
+  ignoreReserved: false
+  maxSize: 128 KiB

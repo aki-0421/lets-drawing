@@ -1,0 +1,47 @@
+#!/bin/sh
+set -eu
+
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+skill_dir=$(CDPATH= cd -- "$script_dir/.." && pwd -P)
+
+case "$(uname -s)" in
+  Darwin)
+    operating_system=darwin
+    ;;
+  Linux)
+    operating_system=linux
+    ;;
+  MINGW*|MSYS*|CYGWIN*)
+    operating_system=windows
+    ;;
+  *)
+    echo "agent-docs: unsupported operating system: $(uname -s)" >&2
+    exit 126
+    ;;
+esac
+
+case "$(uname -m)" in
+  x86_64|amd64|AMD64)
+    architecture=amd64
+    ;;
+  arm64|aarch64|ARM64)
+    architecture=arm64
+    ;;
+  *)
+    echo "agent-docs: unsupported architecture: $(uname -m)" >&2
+    exit 126
+    ;;
+esac
+
+executable_name="agent-docs-$operating_system-$architecture"
+if [ "$operating_system" = windows ]; then
+  executable_name="$executable_name.exe"
+fi
+
+bundled_cli="$skill_dir/bin/$executable_name"
+if [ ! -x "$bundled_cli" ]; then
+  echo "agent-docs: bundled CLI is missing or not executable: $bundled_cli" >&2
+  exit 126
+fi
+
+exec "$bundled_cli" "$@"
