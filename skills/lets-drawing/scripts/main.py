@@ -14,7 +14,7 @@ import merge
 import objects
 import points
 import pose_refs
-from drawing import Drawing
+from drawing import MODES, Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
 from render import Renderer
@@ -42,6 +42,35 @@ def preview(art, args):
     if unknown:
         raise ValueError(f"Unknown layers: {sorted(unknown)}")
     image = transform(renderer.preview(), args)
+    if args.try_blend:
+        strip = Image.new(
+            "RGBA", (image.width * (1 + len(args.try_blend)), image.height)
+        )
+        strip.paste(image)
+        for i, (name, mode, value) in enumerate(args.try_blend, 1):
+            if name not in renderer.layers:
+                raise ValueError(f"Unknown layer: {name}")
+            layer = renderer.layers[name]
+            if (
+                not layer.visible
+                or name in renderer.hidden
+                or (
+                    layer.clip
+                    and (
+                        layer.clip in renderer.hidden
+                        or not renderer.layers[layer.clip].visible
+                        or renderer.layers[layer.clip].opacity == 0
+                    )
+                )
+            ):
+                raise ValueError(f"Cannot preview a hidden layer: {name}")
+            # The override applies to this panel only, never to a history event.
+            original = layer.mode, layer.opacity
+            layer.mode, layer.opacity = mode, float(value)
+            renderer.dirty = renderer.full
+            strip.paste(transform(renderer.preview(), args), (image.width * i, 0))
+            layer.mode, layer.opacity = original
+        return strip
     if not args.compare:
         return image
 
@@ -95,12 +124,26 @@ def main():
                 required=True,
                 help="output stem for export, file otherwise",
             )
+        if action == "info":
+            cmd.add_argument(
+                "--layers",
+                action="store_true",
+                help="list layers in stacking order with blend, opacity and clipping",
+            )
         if action == "preview":
             cmd.add_argument("--until", type=int, help="number of events to replay")
             cmd.add_argument("--hide", action="append", default=[])
             cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
             cmd.add_argument("--paper", help="temporary background color")
-            cmd.add_argument(
+            comparison = cmd.add_mutually_exclusive_group()
+            comparison.add_argument(
+                "--try-blend",
+                action="append",
+                nargs=3,
+                metavar=("LAYER", "MODE", "OPACITY"),
+                help="append an independent trial to the original preview (repeatable)",
+            )
+            comparison.add_argument(
                 "--compare",
                 action="store_true",
                 help="show the selected preview beside the full drawing",
@@ -137,9 +180,36 @@ def main():
         return points.suggest(args)
     if args.command == "batch":
         return batch.batch(args)
+    if args.command == "preview" and args.try_blend:
+        for _, mode, value in args.try_blend:
+            if mode not in MODES:
+                parser.error(
+                    f"Unknown blend mode {mode!r}. Choose from {', '.join(MODES)}"
+                )
+            try:
+                valid = 0 <= float(value) <= 1
+            except ValueError:
+                valid = False
+            if not valid:
+                parser.error("--try-blend opacity must be a number between 0 and 1")
     art = read_source(args.source)
     if args.command == "cleanup":
         return cleanup.cleanup(art, args)
+    if args.command == "info" and args.layers:
+        rows = [
+            {
+                "name": layer.name,
+                "folder": "/".join(layer.folder),
+                "mode": layer.mode,
+                "opacity": layer.opacity,
+                "clip": layer.clip,
+                "visible": layer.visible,
+                "mask": layer.mask_surface is not None,
+            }
+            for layer in Renderer(art).advance().stack()
+        ]
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
     if args.command == "info":
         names = merge.layer_names(art.events)
         print(
