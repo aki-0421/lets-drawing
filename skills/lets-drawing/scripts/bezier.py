@@ -225,7 +225,7 @@ def crossings(c, d):
         return [v for i, v in enumerate(hits) if not i or v - hits[i - 1] > 1e-6]
     if np.any(c.max(axis=0) < d.min(axis=0)) or np.any(d.max(axis=0) < c.min(axis=0)):
         return []
-    grid = np.linspace(0, 1, 129)
+    grid = np.linspace(0, 1, 33)
     a, b = evaluate(c, grid), evaluate(d, grid)
     low, high = np.minimum(a[1:], a[:-1]), np.maximum(a[1:], a[:-1])
     other_low, other_high = np.minimum(b[1:], b[:-1]), np.maximum(b[1:], b[:-1])
@@ -234,7 +234,7 @@ def crossings(c, d):
     )
     result = []
     for i, j in np.argwhere(candidates):
-        t, u = (i + 0.5) / 128, (j + 0.5) / 128
+        t, u = (i + 0.5) / 32, (j + 0.5) / 32
         for _ in range(10):
             delta = evaluate(c, np.array([t]))[0] - evaluate(d, np.array([u]))[0]
             if np.linalg.norm(delta) < 1e-6:

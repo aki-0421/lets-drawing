@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from curves import stabilize_points
 from inking import _chains, _continuous
+from turns import corners
 
 
 def skeleton(mask):
@@ -136,7 +137,8 @@ def detect(alpha, tone=None, threshold=205):
     for y, x in np.argwhere((thin > 0) & (count == 1)):
         pos = 0.5 * np.array([x + 0.5 + dx[y, x], y + 0.5 + dy[y, x]])
         paths.append(pos + [[-0.125, 0], [0.125, 0]])
-    return sorted(paths, key=len, reverse=True)
+    # Preserve run IDs while transferring complete arms at ambiguous forks.
+    return reroute(sorted(paths, key=len, reverse=True))
 
 
 def simplify(path, step=5, tolerance=0.55):
@@ -250,3 +252,71 @@ def connect(paths):
         else:
             path = np.vstack([a, b])
     return path
+
+
+def _outward(p):
+    # Ignore the last few mixed pixels at a fork. Use a longer baseline
+    # on each arm, ending at the next junction when one is close.
+    d = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:48], axis=0), axis=1))]
+    if d[-1] < 9:
+        return None
+
+    def at(x):
+        return np.array([np.interp(x, d, axis) for axis in p[: len(d)].T])
+
+    v = at(min(15, d[-1])) - at(2.5)
+    return v / max(np.linalg.norm(v), 1e-8)
+
+
+def reroute(paths):
+    """Keep the smooth through-contour at successive T junctions."""
+    paths = list(paths)
+    endpoints = {tuple(p[j]) for p in paths for j in (0, -1)}
+    visits = {}
+    for i, p in enumerate(paths):
+        for j, xy in enumerate(map(tuple, p)):
+            if xy in endpoints:
+                visits.setdefault(xy, []).append((i, j))
+    for xy in sorted(visits, key=lambda xy: (xy[1], xy[0])):
+        rows = visits[xy]
+        if len(rows) != 2:
+            continue
+        (a, i), (b, j) = sorted(
+            rows, key=lambda v: v[1] not in (0, len(paths[v[0]]) - 1)
+        )
+        if a == b or i not in (0, len(paths[a]) - 1) or j in (0, len(paths[b]) - 1):
+            continue
+        start = i == 0
+        arm = paths[a] if start else paths[a][::-1]
+        before, after = paths[b][j::-1], paths[b][j:]
+        av, bv, cv = map(_outward, (arm, before, after))
+        if av is None or bv is None or cv is None:
+            continue
+
+        def angle(x, y):
+            return np.degrees(np.arccos(np.clip(-x @ y, -1, 1)))
+
+        old = angle(bv, cv)
+        options = [angle(av, bv), angle(av, cv)]
+        best = min(options)
+        if best > 8 or old < 18 or old - best < 13 or corners(arm) or corners(paths[b]):
+            continue
+        move_before = options[0] < options[1]
+        tail = before if move_before else after
+        if np.linalg.norm(arm[-1] - tail[-1]) < 3:
+            continue
+        longer = np.vstack([arm[:0:-1], tail])
+        # Transferring an arm must not introduce a revisit or close a loop.
+        if len(set(map(tuple, longer))) != len(longer):
+            continue
+        if corners(longer):
+            continue
+        paths[a] = longer[::-1] if start else longer
+        paths[b] = after if move_before else before[::-1]
+        for key, entries in visits.items():
+            visits[key] = [(k, v) for k, v in entries if k not in (a, b)]
+        for k in (a, b):
+            for v, key in enumerate(map(tuple, paths[k])):
+                if key in visits:
+                    visits[key].append((k, v))
+    return paths

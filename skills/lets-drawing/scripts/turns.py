@@ -1,5 +1,7 @@
 """Find abrupt local turns without mistaking a sustained arc for a corner."""
 
+from itertools import pairwise
+
 import numpy as np
 from curves import stabilize_points
 
@@ -59,7 +61,7 @@ class SharpTurn(ValueError):
 
 
 def segment(path, key, part=None):
-    bends = corners(path)
+    bends = breaks(path)
     if part is None:
         if bends:
             raise SharpTurn(key, bends)
@@ -68,3 +70,110 @@ def segment(path, key, part=None):
         raise ValueError(f"{key}: select segment 0 through {len(bends)}")
     stops = [0, *(c["index"] for c in bends), len(path) - 1]
     return path[stops[part] : stops[part + 1] + 1]
+
+
+def changes(path):
+    """Predict outward from the center with independent local quadratic fits."""
+    if len(path) < 5:
+        return []
+    p = stabilize_points(path, 1.4)
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    if s[-1] < 20:
+        return []
+    # Once on each side, x(s) and y(s) are functions of arc length. A
+    # normal arc changes tangent while retaining a predictable continuation.
+    center = s[-1] / 2
+    d = np.arange(0, center - 9, 0.5)
+    t = np.column_stack((center + d, center - d)).ravel()
+    inside = np.tile([1.0, -1.0], len(d))
+    window = np.arange(0.5, 9.1, 0.5)
+    design = np.column_stack([np.ones_like(window), window, window**2])
+    inverse = np.linalg.pinv(design)
+
+    def side(sign):
+        u = t[:, None] + (inside * sign)[:, None] * window
+        points = np.stack([np.interp(u, s, x) for x in p.T], axis=-1)
+        coeff = inverse @ points
+        noise = np.sqrt(np.mean(np.sum((design @ coeff - points) ** 2, axis=2), axis=1))
+        return points, coeff, noise
+
+    _, a, an = side(-1)
+    actual, b, bn = side(1)
+    av, bv = -a[:, 1], b[:, 1]
+    angle = np.degrees(
+        np.arctan2(
+            abs(av[:, 0] * bv[:, 1] - av[:, 1] * bv[:, 0]), (av * bv).sum(axis=1)
+        )
+    )
+    prediction = a[:, 0] - 4 * a[:, 1] + 16 * a[:, 2]
+    error = np.linalg.norm(prediction - actual[:, 7], axis=1)
+    # A displaced knot has two different intercepts. Center the split where
+    # the two fitted branches actually meet instead of on an adjacent pixel.
+    gap = np.linalg.norm(a[:, 0] - b[:, 0], axis=1)
+
+    def chord_angle(r):
+        def at(u):
+            return np.column_stack([np.interp(u, s, x) for x in p.T])
+
+        v = at(t)
+        x, y = v - at(t - r), at(t + r) - v
+        return np.degrees(
+            np.arctan2(abs(x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]), (x * y).sum(axis=1))
+        )
+
+    short, long = chord_angle(4), chord_angle(9)
+    valid = (
+        (angle >= 17)
+        & (error > 1.15)
+        & (an < 0.17)
+        & (bn < 0.17)
+        & (gap < 0.35)
+        & (short > 15)
+        & (long > 19)
+        & (short > 0.76 * long)
+        & (angle > 0.7 * long)
+    )
+    selected = []
+    for i in np.flatnonzero(valid):
+        score = angle[i] - 25 * gap[i] - 25 * (an[i] + bn[i])
+        if score < 11:
+            continue
+        j = int(np.argmin(abs(s - t[i])))
+        if j == 0 or j == len(p) - 1:
+            continue
+        item = {
+            "at": path[j].round(3).tolist(),
+            "index": j,
+            "angle": round(float(angle[i]), 1),
+            "prediction_error": round(float(error[i]), 3),
+        }
+        selected.append((score, item))
+    result = []
+    for _, row in sorted(selected, key=lambda z: -z[0]):
+        if all(abs(s[row["index"]] - s[other["index"]]) > 8 for other in result):
+            result.append(row)
+    return sorted(result, key=lambda z: z["index"])
+
+
+def breaks(path):
+    strong = corners(path)
+    extra = changes(path)
+    for row in extra:
+        if all(np.linalg.norm(np.subtract(row["at"], b["at"])) > 7 for b in strong):
+            strong.append(row)
+    return sorted(strong, key=lambda b: b["index"])
+
+
+def split_runs(runs):
+    pieces = {}
+    cuts = {}
+    for name, p in runs.items():
+        bends = breaks(p)
+        if not bends:
+            pieces[name] = p
+            continue
+        cuts[name] = bends
+        stops = [0, *(b["index"] for b in bends), len(p) - 1]
+        for i, (a, b) in enumerate(pairwise(stops)):
+            pieces[f"{name}.{i}"] = p[a : b + 1]
+    return pieces, cuts

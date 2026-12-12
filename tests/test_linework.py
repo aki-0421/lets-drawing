@@ -249,9 +249,11 @@ def test_abrupt_bend_is_rejected_before_render_and_both_segments_are_required(
     im = Image.new("L", (104, 64))
     ImageDraw.Draw(im).line((8, 55, 54, 15, 94, 15), 255)
     plan, page = reviewed(tmp_path, np.asarray(im))
-    assert len(page["lines"]) == 1
-    (bend,) = page["lines"]["L1"]["corners"]
-    assert np.linalg.norm(np.subtract(bend["at"], [54, 15])) < 2
+    assert list(page["lines"]) == ["L1.0", "L1.1"]
+    shared = page["lines"]["L1.0"]["points"][-1]
+    assert shared == page["lines"]["L1.1"]["points"][0]
+    assert np.linalg.norm(np.subtract(page["points"][str(shared)], [54, 15])) < 2
+    plan["strokes"] = [{"id": "L1", "line": "L1", "priority": "new"}]
     file = tmp_path / "plan.json"
     file.write_text(json.dumps(plan))
     folder = tmp_path / "batch"
