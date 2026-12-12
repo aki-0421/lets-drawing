@@ -1,18 +1,38 @@
 """Propose individual, editable pen strokes along a clean monochrome rough."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import combinations
+from math import dist, hypot
 
 import cv2
 import numpy as np
+from curves import fit_curve, path_data
 from PIL import Image, ImageDraw
 
 
 @dataclass
 class Line:
-    path: str
+    curves: np.ndarray
     box: tuple
     pressure: list
     weight: float
+
+    @property
+    def path(self):
+        return path_data(self.curves)
+
+    @property
+    def start(self):
+        return self.curves[0, 0]
+
+    @property
+    def end(self):
+        return self.curves[-1, -1]
+
+    def reversed(self):
+        return replace(
+            self, curves=self.curves[::-1, ::-1], pressure=self.pressure[::-1]
+        )
 
     def draw(self, layer, color, width):
         layer.stroke(self.path, color, width * self.weight, pressure=self.pressure)
@@ -48,33 +68,92 @@ def _chains(skeleton):
             yield chain, len(graph[p]) == 1, len(graph[q]) == 1
 
 
-def _smooth(chain, scale, tolerance):
-    points = np.array(chain, dtype=np.float32)
-    smoothed = cv2.GaussianBlur(points, (1, 9), sigmaX=0, sigmaY=1.45)
-    smoothed[[0, -1]] = points[[0, -1]]
-    p = cv2.approxPolyDP(smoothed, tolerance, False).reshape(-1, 2)
-    if len(p) < 2:
-        return None
-    if chain[0] == chain[-1] and not np.array_equal(p[0], p[-1]):
-        p = np.vstack((p, p[0]))
-    p = (p + 0.5) * scale
+def _continuous(chains):
+    """Pair opposite arms through a junction, with one visit per graph edge."""
+    ends = {}
+    for i, (chain, _, _) in enumerate(chains):
+        if chain[0] != chain[-1]:
+            for side in (0, -1):
+                ends.setdefault(chain[side], []).append((i, side))
 
-    def xy(point):
-        return f"{point[0]:.2f},{point[1]:.2f}"
+    def outward(key):
+        i, side = key
+        line = chains[i][0]
+        k = min(len(line) - 1, 8)
+        x, y = line[side]
+        a, b = line[k if side == 0 else -1 - k]
+        norm = hypot(a - x, b - y) or 1
+        return (a - x) / norm, (b - y) / norm
 
-    # Limit the handles on short spans between two much longer spans.
-    path = ["M" + xy(p[0])]
-    lengths = np.maximum(0.001, np.linalg.norm(np.diff(p, axis=0), axis=1))
-    tangents = np.zeros_like(p)
-    tangents[0], tangents[-1] = (
-        (p[1] - p[0]) / lengths[0],
-        (p[-1] - p[-2]) / lengths[-1],
-    )
-    tangents[1:-1] = (p[2:] - p[:-2]) / (lengths[1:] + lengths[:-1])[:, None]
-    for i, length in enumerate(lengths):
-        a, b = p[i] + tangents[i] * length / 3, p[i + 1] - tangents[i + 1] * length / 3
-        path.append(f"C{xy(a)} {xy(b)} {xy(p[i + 1])}")
-    return "".join(path)
+    links = {}
+    for arms in ends.values():
+        candidates = []
+        for a, b in combinations(arms, 2):
+            ax, ay = outward(a)
+            bx, by = outward(b)
+            dot = ax * bx + ay * by
+            if dot < -0.8:
+                candidates.append((dot, a, b))
+        for _, a, b in sorted(candidates):
+            if a not in links and b not in links:
+                links[a], links[b] = b, a
+
+    seen = set()
+    starts = [(i, side) for i in range(len(chains)) for side in (0, -1)]
+    for i, side in sorted(starts, key=lambda key: key in links):
+        if i in seen:
+            continue
+        points = []
+        taper_in = chains[i][1 if side == 0 else 2]
+        while i not in seen:
+            seen.add(i)
+            segment, first, last = chains[i]
+            aligned = segment if side == 0 else segment[::-1]
+            points.extend(aligned[1:] if points else aligned)
+            taper_out = last if side == 0 else first
+            exit_key = i, -1 - side
+            if exit_key not in links:
+                break
+            i, side = links[exit_key]
+        yield points, taper_in, taper_out
+
+
+def pen_order(lines, start, flow=(0, 1)):
+    """Within one part, place long contours first and travel to nearby details."""
+    lines = list(lines)
+    tip = start
+    for main in (True, False):
+        if not lines:
+            break
+        cutoff = (
+            max(dist(line.box[:2], line.box[2:]) for line in lines) * 0.32
+            if main
+            else 0
+        )
+        pool = {
+            i: line
+            for i, line in enumerate(lines)
+            if dist(line.box[:2], line.box[2:]) >= cutoff
+        }
+        done = set(pool)
+        while pool:
+
+            def score(k, options=pool, origin=tip):
+                item = options[k]
+                direction = (item.end - item.start) @ flow
+                if direction == 0:
+                    return min(dist(origin, item.start), dist(origin, item.end))
+                return dist(origin, item.start if direction > 0 else item.end)
+
+            line = pool.pop(min(pool, key=score))
+            direction = (line.end - line.start) @ flow
+            if direction < 0 or (
+                direction == 0 and dist(tip, line.end) < dist(tip, line.start)
+            ):
+                line = line.reversed()
+            yield line
+            tip = line.end
+        lines = [line for i, line in enumerate(lines) if i not in done]
 
 
 def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
@@ -94,13 +173,11 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
     weight = distance * (1 - gray.astype(np.float32) / 340)
     norm = max(0.1, float(np.median(weight[skeleton > 0])))
     candidates = []
-    for chain, taper_in, taper_out in _chains(skeleton):
+    for chain, taper_in, taper_out in _continuous(list(_chains(skeleton))):
         # Even a two-pixel bridge can close two neighboring regions.
         if len(chain) < min_length and (taper_in or taper_out):
             continue
-        path = _smooth(chain, scale, tolerance)
-        if path is None:
-            continue
+        curves = (fit_curve(chain, tolerance) + 0.5) * scale
         x, y = np.array(chain).T
         width = float(np.clip(np.median(weight[y, x]) / norm, 0.55, 1.48))
         box = tuple(
@@ -117,7 +194,7 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
             0.92,
             0.06 if taper_out else 0.98,
         ]
-        candidates.append((len(chain), Line(path, box, pressure, width)))
+        candidates.append((len(chain), Line(curves, box, pressure, width)))
     return [line for _, line in sorted(candidates, key=lambda item: -item[0])]
 
 

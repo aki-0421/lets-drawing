@@ -16,12 +16,12 @@ def test_stroke_candidates_crossing_and_loop(tmp_path):
     rough.save(path)
     art = Drawing(256, 200)
     lines = trace(path, art)
-    assert len(lines) == 5
+    assert len(lines) == 3
     line_map(path, art, lines, tmp_path / "plan.png")
     layer = art.layer("test")
     for line in lines:
         line.draw(layer, "#336699", 4)
-    assert len(art.events) == 6
+    assert len(art.events) == 4
     regions = Regions(art, [layer])
     assert regions.at(60, 60) != regions.at(4, 4)
 
