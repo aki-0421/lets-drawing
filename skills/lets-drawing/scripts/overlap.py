@@ -74,6 +74,13 @@ def trim(art, front, spec, near=None):
         )
     if b - a < 1e-6:
         raise ValueError("Empty trim interval. Choose a visible crossing")
+    return remove_interval(art, front, back, a, b)
+
+
+def remove_interval(art, front, back, a, b):
+    """Keep unoccluded intervals on the original cubic, including earlier cuts."""
+    name = back["pen_id"]
+    curve = _controls(back)
     visible = [[0.0, 1.0]]
     for e in art.events:
         for earlier in e.get("trims", []):
@@ -88,8 +95,11 @@ def trim(art, front, spec, near=None):
     if kept == visible:
         raise ValueError(f"{name} already hidden there")
     joins = {}
+    trigger = front.get("pen_id", f"merge{len(art.events)}")
     for i, t in enumerate(v for v in (a, b) if 0 < v < 1):
-        key = f"{name}.{front['pen_id']}.{i}"
+        key = f"{name}.{trigger}.{i}"
+        while key in art.anchors:
+            key += "+"
         xy = np.round(evaluate(curve, np.array([t]))[0], 3).tolist()
         joins[key] = art.anchors[key] = xy
     for side in (".start", ".end"):

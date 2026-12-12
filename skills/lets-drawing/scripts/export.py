@@ -89,7 +89,7 @@ def timeline(events, frames=None, spans=None):
             if steps:
                 stages.append((weight, steps))
             weight, steps = event["weight"], []
-        elif event["op"] in ("guide", "paint", "set", "move"):
+        elif event["op"] in ("guide", "paint", "set", "move", "merge"):
             steps.append(i)
     if steps:
         stages.append((weight, steps))

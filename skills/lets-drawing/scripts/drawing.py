@@ -46,6 +46,8 @@ class Layer:
         self.name = name
 
     def _record(self, op, **params):
+        if self.name in self.drawing._retired:
+            raise ValueError(f"Layer {self.name} was merged")
         self.drawing.events.append(dict(op=op, layer=self.name, **params))
 
     def set(self, *, visible=None, opacity=None, mode=None):
@@ -137,6 +139,7 @@ class Drawing:
         self.rough_id = None
         self._bases = set()
         self._layers = {}
+        self._retired = set()
 
     def stage(self, name, weight=1):
         self.events.append({"op": "stage", "name": name, "weight": _positive(weight)})
@@ -159,7 +162,7 @@ class Drawing:
         visible=True,
         folder=None,
     ):
-        if not name or name in self._layers:
+        if not name or name in self._layers or name in self._retired:
             raise ValueError(f"Layer names must be unique and nonempty: {name!r}")
         if folder is not None:
             if clip is not None:
@@ -184,6 +187,10 @@ class Drawing:
         if clip is None:
             self._bases.add(layer)
         return layer
+
+    def _retire(self, name):
+        self._retired.add(name)
+        self._bases.discard(self._layers.pop(name))
 
     def __getitem__(self, name):
         return self._layers[name]
@@ -214,6 +221,8 @@ class Drawing:
         drawing.anchors = data.get("anchors", {})
         drawing.rough_id = data.get("rough_id")
         for event in drawing.events:
+            if event["op"] == "merge":
+                drawing._retire(event["source"])
             if event["op"] == "layer":
                 name = event["layer"]
                 layer = Layer(drawing, name)

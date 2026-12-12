@@ -48,7 +48,7 @@ def test_point_review_and_cross_batch_anchors(tmp_path, monkeypatch):
         "anchors": {"tip": ids[-1]},
         "stage": "front",
         "defaults": {"layer": "fringe"},
-        "strokes": [{"id": "a", "points": [*ids[:-1], "@tip"]}],
+        "strokes": [{"priority": "new", "id": "a", "points": [*ids[:-1], "@tip"]}],
     }
     spec = tmp_path / "batch.json"
     spec.write_text(json.dumps(plan))
@@ -74,7 +74,9 @@ def test_point_review_and_cross_batch_anchors(tmp_path, monkeypatch):
         stage="next",
         anchors={},
         finish=True,
-        strokes=[{"id": "b", "points": ["@a.start", [70, 58], "@tip"]}],
+        strokes=[
+            {"priority": "new", "id": "b", "points": ["@a.start", [70, 58], "@tip"]}
+        ],
     )
     spec.write_text(json.dumps(plan))
     command(monkeypatch, "batch", spec, "-o", tmp_path / "second")
@@ -101,9 +103,22 @@ def test_foreground_owns_contour_and_rear_stroke_stops_exactly_on_curve(
         "stage": "sleeve",
         "owners": {"cuff": "cloth"},
         "strokes": [
-            {"id": "front", "layer": "cloth", "edge": "cuff", "points": cuff},
-            {"id": "hidden", "layer": "skin", "edge": "cuff", "points": cuff},
             {
+                "priority": "new",
+                "id": "front",
+                "layer": "cloth",
+                "edge": "cuff",
+                "points": cuff,
+            },
+            {
+                "priority": "new",
+                "id": "hidden",
+                "layer": "skin",
+                "edge": "cuff",
+                "points": cuff,
+            },
+            {
+                "priority": "new",
                 "id": "arm",
                 "layer": "skin",
                 "points": [[70, 100], [70, 72], {"on": "front", "near": [70, 48]}],
@@ -131,12 +146,18 @@ def test_cleanup_preserves_shared_foreground_and_single_cubic(tmp_path, monkeypa
         "owners": {"sleeve": "cloth"},
         "strokes": [
             {
+                "priority": "new",
                 "id": "front",
                 "layer": "cloth",
                 "edge": "sleeve",
                 "points": [[10, 30], [50, 40], [130, 30]],
             },
-            {"id": "detail", "layer": "cloth", "points": [[10, 31], [30, 34]]},
+            {
+                "priority": "new",
+                "id": "detail",
+                "layer": "cloth",
+                "points": [[10, 54], [30, 59]],
+            },
         ],
     }
     art, _ = draw_plan(plan, tmp_path)
@@ -167,7 +188,12 @@ def test_fix_updates_free_end_without_introducing_a_second_stroke(
         "pages": {"a": "page/points.json"},
         "stage": "hair",
         "strokes": [
-            {"id": "lock", "layer": "hair", "points": [[10, 50], [30, 40], [60, 68]]}
+            {
+                "priority": "new",
+                "id": "lock",
+                "layer": "hair",
+                "points": [[10, 50], [30, 40], [60, 68]],
+            }
         ],
     }
     art, _ = draw_plan(plan, tmp_path)
@@ -192,18 +218,21 @@ def test_trim_on_front_pen_up_keeps_other_ink_and_original_history(
         "defaults": {"width": 3},
         "strokes": [
             {
+                "priority": "new",
                 "id": "arm",
                 "layer": "skin",
                 "points": [[50, 4], [50, 100]],
                 "pressure": None,
             },
             {
+                "priority": "new",
                 "id": "other",
                 "layer": "skin",
                 "points": [[30, 85], [80, 85]],
                 "pressure": None,
             },
             {
+                "priority": "new",
                 "id": "sleeve",
                 "layer": "cloth",
                 "points": [[0, 60], [110, 60]],
@@ -213,7 +242,7 @@ def test_trim_on_front_pen_up_keeps_other_ink_and_original_history(
         ],
         "finish": True,
     }
-    art, r = draw_plan(plan, tmp_path)
+    art, r = draw_plan(plan, tmp_path, allow_merge=True)
     assert art.anchors["arm.end"] == [50, 60]
     assert len(r["fits"][-1]["trims"]) == 1
     before = next(i for i, e in enumerate(art.events) if e.get("pen_id") == "sleeve")
@@ -247,9 +276,20 @@ def test_middle_trim_between_two_front_strokes_is_one_original_action(
         "stage": "hand",
         "finish": True,
         "strokes": [
-            {"id": "fruit", "layer": "ink", "points": [[10, 40], [70, 50], [130, 40]]},
-            {"id": "left", "layer": "ink", "points": [[40, 30], [40, 80]]},
             {
+                "priority": "new",
+                "id": "fruit",
+                "layer": "ink",
+                "points": [[10, 40], [70, 50], [130, 40]],
+            },
+            {
+                "priority": "new",
+                "id": "left",
+                "layer": "ink",
+                "points": [[40, 30], [40, 80]],
+            },
+            {
+                "priority": "new",
                 "id": "right",
                 "layer": "ink",
                 "points": [[100, 30], [100, 80]],
@@ -257,7 +297,7 @@ def test_middle_trim_between_two_front_strokes_is_one_original_action(
             },
         ],
     }
-    art, r = draw_plan(plan, tmp_path)
+    art, r = draw_plan(plan, tmp_path, allow_merge=True)
     cut = r["fits"][-1]["trims"][0]
     assert len(cut["joins"]) == 2
     assert len(cut["visible"]) == 2
@@ -277,7 +317,7 @@ def test_trim_across_batches_keeps_multiple_visible_portions(tmp_path, monkeypat
         "pages": {"a": "page/points.json"},
         "stage": "back",
         "defaults": {"layer": "ink", "width": 4, "pressure": [0.5, 1, 0.5]},
-        "strokes": [{"id": "rear", "points": [[5, 50], [155, 50]]}],
+        "strokes": [{"priority": "new", "id": "rear", "points": [[5, 50], [155, 50]]}],
     }
     art, _ = draw_plan(plan, tmp_path)
     art.save(tmp_path / "rear.json")
@@ -287,6 +327,7 @@ def test_trim_across_batches_keeps_multiple_visible_portions(tmp_path, monkeypat
         finish=True,
         strokes=[
             {
+                "priority": "new",
                 "id": f"arc{i}",
                 "points": [[x, 65], [x + 16, 35], [x + 32, 65]],
                 "trim": [{"back": "rear", "hide": "between"}],
@@ -317,6 +358,7 @@ def test_loop_fails_before_writing_any_batch_output(tmp_path, monkeypatch):
         "stage": "reject",
         "strokes": [
             {
+                "priority": "new",
                 "id": "loop",
                 "layer": "ink",
                 "points": evaluate(c, np.linspace(0, 1, 21)).tolist(),
@@ -341,9 +383,9 @@ def test_fill_follows_open_arcs_without_drawing_a_loop_or_edge(tmp_path, monkeyp
         "finish": True,
         "defaults": {"layer": "hair"},
         "strokes": [
-            {"id": "a", "points": [[15, 40], [60, 20], [110, 40]]},
-            {"id": "b", "points": ["@a.start", [60, 60], "@a.end"]},
-            {"id": "c", "points": [[15, 40], [80, 60], [110, 44]]},
+            {"priority": "new", "id": "a", "points": [[15, 40], [60, 20], [110, 40]]},
+            {"priority": "new", "id": "b", "points": ["@a.start", [60, 60], "@a.end"]},
+            {"priority": "new", "id": "c", "points": [[15, 40], [80, 88], [110, 72]]},
         ],
     }
     art, _ = draw_plan(plan, tmp_path)

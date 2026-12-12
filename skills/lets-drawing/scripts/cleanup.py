@@ -11,6 +11,7 @@ import numpy as np
 from bezier import has_loop, reviewed_fit
 from brush import centerline
 from curves import path_data, sample_path, smooth_path, stabilize_points
+from merge import layer_names
 from PIL import Image, ImageDraw
 from regions import Regions
 
@@ -96,11 +97,12 @@ def _shake(points, radius):
 
 def inspect_strokes(events, names, gap, radius):
     strokes = []
+    names_map = layer_names(events)
     trimmed = {cut["back"]: cut["pieces"] for e in events for cut in e.get("trims", [])}
     for i, e in enumerate(events):
         if (
             e["op"] == "paint"
-            and e["layer"] in names
+            and names_map.get(e["layer"], e["layer"]) in names
             and "width" in e
             and not e["erase"]
             and not e.get("on_mask")
@@ -220,11 +222,13 @@ def _review(art, args, stem):
         *inspect_strokes(art.events, regions.visible_ink, args.gap, args.radius),
         *inspect_fills(regions, seeds, args.colors),
     ]
+    names_map = layer_names(art.events)
     for i, issue in enumerate(issues, 1):
         issue["id"] = i
         for key in ("stroke", "other"):
             if key in issue:
-                issue[key + "_layer"] = art.events[issue[key]]["layer"]
+                name = art.events[issue[key]]["layer"]
+                issue[key + "_layer"] = names_map.get(name, name)
     data = {
         "events": art.events,
         "ink": args.ink,

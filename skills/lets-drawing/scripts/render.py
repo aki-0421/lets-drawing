@@ -192,6 +192,7 @@ class Renderer:
         self.bases = []
         self.paths = {}
         self.pen_indices = {}
+        self.destination = {}
         self.painted = {}
         self.centers = {}
         self.bounds = {}
@@ -218,6 +219,13 @@ class Renderer:
             self.paths[index] = path, box
             name = e["layer"]
             self.bounds[name] = union(self.bounds.get(name), box)
+
+        for event in drawing.events:
+            if event["op"] == "merge":
+                name = event["layer"]
+                self.bounds[name] = union(
+                    self.bounds.get(name), self.bounds.get(event["source"])
+                )
 
     def stack(self):
         for base in self.bases:
@@ -272,7 +280,7 @@ class Renderer:
             _, box = self.paths[index]
             self.paths[index] = path, box
             self.dirty = union(self.dirty, box)
-            touched.add(original["layer"])
+            touched.add(self.destination[index])
         for name in touched:
             layer = self.layers[name]
             layer.surface.getCanvas().clear(0)
@@ -302,10 +310,35 @@ class Renderer:
             _, damage = self.paths[index]
             self._paint(layer, index, event)
             self.painted.setdefault(name, []).append(index)
+            self.destination[index] = name
             if "pen_id" in event:
                 self.pen_indices[event["pen_id"]] = index
             if event.get("trims"):
                 self._trim(event["trims"])
+        elif op == "merge":
+            self._trim(event.get("trims", []))
+            source = self.layers.pop(event["source"])
+            # Priority already resolved the geometry. Preserve the original
+            # stacking of surviving pixels, including antialiasing at the join.
+            above = self.bases.index(source) > self.bases.index(layer)
+            mode = skia.BlendMode.kSrcOver if above else skia.BlendMode.kDstOver
+            canvas = layer.surface.getCanvas()
+            canvas.save()
+            canvas.resetMatrix()
+            canvas.drawImage(
+                source.image(),
+                source.left - layer.left,
+                source.top - layer.top,
+                paint=skia.Paint(BlendMode=mode),
+            )
+            canvas.restore()
+            layer.masked = None
+            self.bases.remove(source)
+            incoming = self.painted.pop(source.name, [])
+            base = self.painted.get(name, [])
+            for i in incoming:
+                self.destination[i] = name
+            self.painted[name] = base + incoming if above else incoming + base
         elif op == "move":
             self.bases.remove(layer)
             self._insert(layer, event["below"])
@@ -343,7 +376,32 @@ class Renderer:
         target = layer.paint_target(event)
         original = target.makeImageSnapshot(bounds)
         canvas = target.getCanvas()
-        path = stroke_path(event, self.centers[index], progress)
+        self_cut = next(
+            (
+                cut
+                for cut in reversed(event.get("trims", []))
+                if cut["back"] == event.get("pen_id")
+            ),
+            None,
+        )
+        if self_cut:
+            from bezier import evaluate
+            from overlap import _controls, _pieces
+
+            curve = _controls(event)
+            ts = np.linspace(0, 1, 257)
+            lengths = np.r_[
+                0,
+                np.cumsum(np.linalg.norm(np.diff(evaluate(curve, ts), axis=0), axis=1)),
+            ]
+            end = np.interp(progress * lengths[-1], lengths, ts)
+            visible = [(a, min(b, end)) for a, b in self_cut["visible"] if a < end]
+            path = skia.Path()
+            for piece in _pieces(curve, event["pressure"], visible):
+                part = {**event, **piece}
+                path.addPath(stroke_path(part, centerline(part)))
+        else:
+            path = stroke_path(event, self.centers[index], progress)
         canvas.drawPath(path, brush(event))
         self.dirty = union(self.dirty, box)
         frame = self.snapshot()

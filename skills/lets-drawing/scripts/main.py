@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 import batch
 import cleanup
+import merge
 import points
 from drawing import Drawing
 from export import SRGB, save_movie, save_psd
@@ -115,10 +116,13 @@ def main():
                 type=float,
                 help="target seconds excluding intro and hold, extended to show every stroke",
             )
+    merge.register(sub)
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
     args = parser.parse_args()
+    if args.command == "merge":
+        return merge.merge_file(args)
     if args.command == "suggest":
         return points.suggest(args)
     if args.command == "batch":

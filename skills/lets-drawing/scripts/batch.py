@@ -11,6 +11,7 @@ from bezier import nearest_on_curve, reviewed_fit
 from brush import centerline
 from curves import path_data
 from drawing import Drawing
+from merge import PRIORITIES, Conflict, InkMerge, layer_names
 from overlap import trim
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
@@ -127,6 +128,7 @@ def _stroke(art, item, pages, default_page):
         opacity=item.get("opacity", 1),
     )
     art.events[-1]["pen_id"] = name
+    art.events[-1]["priority"] = item["priority"]
     if contacts:
         art.events[-1]["contacts"] = contacts
     if "edge" in item:
@@ -166,7 +168,7 @@ def _stroke(art, item, pages, default_page):
     }
 
 
-def draw_plan(plan, root):
+def draw_plan(plan, root, allow_merge=False):
     gray, alpha, digest = read_rough(root / plan["rough"], plan.get("threshold", 205))
     art = Drawing.load(root / plan["base"]) if plan.get("base") else Drawing(*gray.size)
     check_source(art, digest, gray.size)
@@ -193,7 +195,20 @@ def draw_plan(plan, root):
     for key, value in plan.get("owners", {}).items():
         if owners.setdefault(key, value) != value:
             raise ValueError(f"Boundary {key} already belongs to {owners[key]}")
+    engine = InkMerge(art)
+    merged = []
+    pending = {
+        frozenset([pair["from"], pair["into"]]) for pair in plan.get("merges", [])
+    }
     for row in plan["strokes"]:
+        if row.get("priority") not in PRIORITIES:
+            raise ValueError(
+                f"Stroke {row.get('id')}: choose priority new or existing for this stroke"
+            )
+        if row.get("trim") and row["priority"] != "new":
+            raise ValueError(
+                f"Stroke {row['id']}: a foreground trim requires priority new"
+            )
         item = {**plan.get("defaults", {}), **row}
         if "edge" in item:
             edge = item["edge"]
@@ -203,6 +218,10 @@ def draw_plan(plan, root):
                 skipped.append({"id": item["id"], "edge": edge, "owner": owners[edge]})
                 continue
         fits.append(_stroke(art, item, pages, default))
+        event = art.events[-1]
+        merged.extend(engine.stroke(event, allow_merge, pending))
+    for join in plan.get("merges", []):
+        merged.extend(engine.layers(join["from"], join["into"], join["priority"]))
     missing = set(owners) - {e["edge"] for e in art.events if "edge" in e}
     if missing:
         raise ValueError(f"Missing foreground strokes for {sorted(missing)}")
@@ -223,13 +242,12 @@ def draw_plan(plan, root):
                     {"ends": [key, other], "at": xy, "distance": round(distance, 3)}
                 )
                 done.add((key, other))
-    return art, {"fits": fits, "near": near, "occluded": skipped}
+    return art, {"fits": fits, "near": near, "occluded": skipped, "merged": merged}
 
 
 def batch(args):
     root = args.plan.resolve().parent
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
-    art, report = draw_plan(plan, root)
     out = args.out
     sources = [
         args.plan,
@@ -249,18 +267,29 @@ def batch(args):
                 "anchors.json",
                 "anchors.png",
                 "fit.json",
+                "conflicts.json",
             )
         }
         for f in sources
     ):
         raise ValueError("Use a new output folder for each batch")
+    try:
+        art, report = draw_plan(plan, root, args.merge)
+    except Conflict as exc:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "conflicts.json").write_text(
+            json.dumps(exc.hits, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        raise
     box = crop_box((art.width, art.height), args.crop)
     zoom = args.zoom or (3 if args.crop else 1)
     renderer = Renderer(art).advance()
     order = {layer.name: i for i, layer in enumerate(renderer.stack())}
+    for source, target in layer_names(art.events).items():
+        order[source] = order[target]
     for event in art.events:
         for cut in event.get("trims", []):
-            if order[cut["layer"]] > order[event["layer"]]:
+            if "auto" not in cut and order[cut["layer"]] > order[event["layer"]]:
                 raise ValueError(f"Place {event['layer']} in front of {cut['layer']}")
         for c in event.get("contacts", []):
             if order[c["front"]] < order[event["layer"]]:
@@ -312,6 +341,11 @@ def batch(args):
 def register(sub):
     cmd = sub.add_parser("batch", help="fit one cubic per artist-selected sequence")
     cmd.add_argument("plan", type=Path)
+    cmd.add_argument(
+        "--merge",
+        action="store_true",
+        help="resolve overlaps with the priority chosen for each stroke",
+    )
     cmd.add_argument("-o", "--out", type=Path, required=True)
     cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
     cmd.add_argument("--zoom", type=int)
