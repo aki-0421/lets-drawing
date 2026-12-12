@@ -132,10 +132,24 @@ def _requests(plan, root, out, destination):
                 raise ValueError("Set a grid cell for each object before generation")
             _source_rect((cols, rows), family["grid"], item)
             x, y = item["cell"]
-            slots.setdefault((x, y), item.get("subject", item["name"]))
+            subject = item.get("subject", item["name"])
+            slot = slots.setdefault((x, y), {"subject": subject, "places": []})
+            if "subject" in item and slot["subject"] != subject:
+                raise ValueError("A reused cell must identify the same object")
+            left, top, width, height = item["box"]
+            if (
+                left >= image.width
+                or top >= image.height
+                or left + width <= 0
+                or top + height <= 0
+            ):
+                raise ValueError(f"Off-canvas placement: {item['name']}")
+            slot["places"].append(
+                f"{PLANES[item['plane']]}の左上({left},{top})、{width}×{height}px枠"
+            )
         subjects = "。".join(
-            f"左から{x + 1}列目、上から{y + 1}段目に{subject}"
-            for (x, y), subject in slots.items()
+            f"左から{x + 1}列目、上から{y + 1}段目に{slot['subject']}（用途は{'、'.join(slot['places'])}）"
+            for (x, y), slot in slots.items()
         )
         refs = [str(destination / "character.png")]
         for source in family.get("references", []):
@@ -148,7 +162,7 @@ def _requests(plan, root, out, destination):
             f"添付1は完成済みの人物（{image.width}×{image.height}px）。線の太さ、画風、視点、光の向きの基準。"
             "人物は描かない。追加の添付があれば物の形と意匠の資料として使う。"
             f"{cols}列×{rows}段の等分グリッド。{subjects}。空きマスは透明。"
-            "各マスの中央に独立した物を一つ。全体が収まり、上下左右に十分な透明余白。"
+            "用途の座標は完成画面での位置。シートでは各マスの中央に独立した物を一つ。全体が収まり、上下左右に十分な透明余白。"
             "清書のための読みやすい暗い線。色、影、背景、床、枠線、文字、番号は入れない。"
             + family.get("brief", "")
         )

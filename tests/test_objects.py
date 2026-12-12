@@ -344,3 +344,22 @@ def test_prepare_requests_groups_by_family_after_character(monkeypatch, tmp_path
     )
     assert Image.open(out / "character.png").getpixel((1, 1))[3] == 0
     assert not (out / "layout.json").exists() and not (tmp_path / "sheet.png").exists()
+
+
+def test_shared_cell_produces_one_subject_with_two_placement_hints(
+    monkeypatch, tmp_path, plan
+):
+    for entry in plan["families"][0]["objects"]:
+        entry.update(cell=[0, 0], subject="桜の花")
+    path = tmp_path / "scene.json"
+    path.write_text(json.dumps(plan), encoding="utf-8")
+    out = tmp_path / "input"
+    command(monkeypatch, "sheet", path, "--prepare", "-o", out)
+    results = json.loads((out / "requests.json").read_text(encoding="utf-8"))
+    assert len(results) == 1
+    prompt = results[0]["input"]["prompt"]
+    assert (
+        prompt.count("桜の花") == 1
+        and "背景の左上(10,10)" in prompt
+        and "前景の左上(45,10)" in prompt
+    )
