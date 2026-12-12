@@ -73,7 +73,8 @@ def _contact(art, ref, pages, page):
     xy = nearest_on_curve(curve, near)
     if np.linalg.norm(xy - near) > ref.get("max_distance", 12):
         raise ValueError(f"Selected contact is too far from {ref['on']}")
-    return np.round(xy, 3).tolist(), mark["layer"]
+    current = layer_names(art.events).get(mark["layer"], mark["layer"])
+    return np.round(xy, 3).tolist(), current
 
 
 def _stroke(art, item, pages, default_page):
@@ -191,11 +192,15 @@ def draw_plan(plan, root, allow_merge=False):
     fits = []
     skipped = []
     # Ownership is explicit: proximity alone cannot establish depth.
-    owners = {e["edge"]: e["layer"] for e in art.events if "edge" in e}
+    engine = InkMerge(art)
+    owners = {
+        e["edge"]: engine.names.get(e["layer"], e["layer"])
+        for e in art.events
+        if "edge" in e
+    }
     for key, value in plan.get("owners", {}).items():
         if owners.setdefault(key, value) != value:
             raise ValueError(f"Boundary {key} already belongs to {owners[key]}")
-    engine = InkMerge(art)
     merged = []
     pending = {
         frozenset([pair["from"], pair["into"]]) for pair in plan.get("merges", [])
@@ -221,6 +226,8 @@ def draw_plan(plan, root, allow_merge=False):
         event = art.events[-1]
         merged.extend(engine.stroke(event, allow_merge, pending))
     for join in plan.get("merges", []):
+        if join.get("priority") not in PRIORITIES:
+            raise ValueError(f"Choose a merge priority for {join['from']}")
         merged.extend(engine.layers(join["from"], join["into"], join["priority"]))
     missing = set(owners) - {e["edge"] for e in art.events if "edge" in e}
     if missing:

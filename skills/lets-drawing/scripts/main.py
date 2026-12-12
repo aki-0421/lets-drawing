@@ -131,6 +131,7 @@ def main():
     if args.command == "cleanup":
         return cleanup.cleanup(art, args)
     if args.command == "info":
+        names = merge.layer_names(art.events)
         print(
             json.dumps(
                 {
@@ -142,8 +143,15 @@ def main():
                         if e["op"] == "stage"
                     ],
                     "marks": Counter(
-                        e["layer"] for e in art.events if e["op"] == "paint"
+                        names.get(e["layer"], e["layer"])
+                        for e in art.events
+                        if e["op"] == "paint"
                     ),
+                    "merges": [
+                        [i, e["source"], e["layer"], e["priority"]]
+                        for i, e in enumerate(art.events)
+                        if e["op"] == "merge"
+                    ],
                 },
                 ensure_ascii=False,
                 indent=2,

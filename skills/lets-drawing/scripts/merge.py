@@ -193,6 +193,8 @@ class InkMerge:
         return self.resolve([event], existing, event["priority"], event, apply)
 
     def layers(self, source, target, priority):
+        if priority not in PRIORITIES:
+            raise ValueError("Choose priority 'new' or 'existing'")
         if source == target:
             raise ValueError("Choose different ink layers")
         selected = {source, target}
@@ -206,7 +208,7 @@ class InkMerge:
                 continue
             if e["op"] == "layer" and e["layer"] == name:
                 state[name] = e.copy()
-            elif e["op"] == "set":
+            elif e["op"] == "set" and e["layer"] == name:
                 state[name].update(e)
             elif e["op"] in ("paint", "guide"):
                 if "pen_id" not in e:

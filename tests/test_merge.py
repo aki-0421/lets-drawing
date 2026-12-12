@@ -177,3 +177,34 @@ def test_unresolved_crossing_rejected_and_prioritized_on_request(plan, tmp_path)
         assert r.preview().getpixel((55, 35)) == expected
         assert r.preview().getpixel((55, 55)) == (0, 0, 255, 255)
         assert r.preview().getpixel((26, 35)) == (255, 0, 0, 255)
+
+
+def test_later_batch_references_owner_after_folder_merge(tmp_path, plan):
+    plan["strokes"][1].update(points=[[10, 70], [130, 70]], edge="cuff")
+    plan.update(
+        owners={"cuff": "part"},
+        merges=[{"from": "part", "into": "ink", "priority": "new"}],
+        finish=False,
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    art.save(tmp_path / "cuff.json")
+    plan.update(
+        base="cuff.json",
+        merges=[],
+        owners={"cuff": "ink"},
+        strokes=[
+            {
+                "id": "arm",
+                "layer": "behind",
+                "priority": "existing",
+                "points": [[80, 98], {"on": "b", "near": [80, 70]}],
+            }
+        ],
+    )
+    art, report = draw_plan(plan, tmp_path)
+    assert report["fits"][0]["contacts"][0]["front"] == "ink"
+    assert [l.name for l in Renderer(art).advance().stack()] == [
+        "清書用下絵",
+        "behind",
+        "ink",
+    ]
