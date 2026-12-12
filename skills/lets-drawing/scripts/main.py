@@ -125,6 +125,8 @@ def main():
     batch.register(sub)
     cleanup.register(sub)
     args = parser.parse_args()
+    if args.command == "compose":
+        return objects.compose(args)
     if args.command == "sheet":
         return objects.sheet(args)
     if args.command == "merge":

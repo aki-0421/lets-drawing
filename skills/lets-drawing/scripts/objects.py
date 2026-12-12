@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,14 +19,14 @@ def _digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _finished(art):
-    render = Renderer(art).advance()
-    guides = {e["layer"] for e in art.events if e["op"] == "guide"}
+def _check_finished(render):
+    guides = {e["layer"] for e in render.drawing.events if e["op"] == "guide"}
     if any(render.layers[name].visible for name in guides):
         raise ValueError("Hide all rough guides before placing objects")
-    if not render.preview().getbbox():
+    image = render.preview()
+    if not image.getbbox():
         raise ValueError("Expected a completed drawing with visible artwork")
-    return render
+    return image
 
 
 def _rect(values):
@@ -94,7 +95,7 @@ def _name(item):
 
 def _prepare(plan, root, out, destination):
     character = (root / plan["character"]).resolve()
-    image = _finished(Drawing.load(character)).preview()
+    image = _check_finished(Renderer(Drawing.load(character)).advance())
     planes = {plane: Image.new("RGBA", image.size) for plane in PLANES}
     entries = []
     families = set()
@@ -168,9 +169,102 @@ def sheet(args):
     print(out / "layout.json")
 
 
+def _scoped(event, prefix):
+    """Namespace all references, not just the displayed layer names."""
+    e = deepcopy(event)
+    if e["op"] == "stage":
+        e["name"] = prefix + "・" + e["name"]
+        return e
+    for key in ("layer", "below", "clip", "source", "pen_id", "edge"):
+        if e.get(key):
+            e[key] = prefix + "・" + e[key]
+    if e["op"] == "layer" and not e["clip"]:
+        e["folder"] = prefix + ("/" + e["folder"] if e.get("folder") else "")
+    for contact in e.get("contacts", []):
+        for key in ("front", "on"):
+            contact[key] = prefix + "・" + contact[key]
+    for cut in e.get("trims", []):
+        for key in ("back", "layer"):
+            cut[key] = prefix + "・" + cut[key]
+        cut["joins"] = {prefix + "・" + k: v for k, v in cut["joins"].items()}
+    return e
+
+
+def _append(art, obj, prefix, ceiling):
+    if (obj.width, obj.height) != (art.width, art.height):
+        raise ValueError(f"Canvas mismatch for {prefix}")
+    names = {e["layer"] for e in art.events if e["op"] == "layer"}
+    if any(
+        prefix + "・" + e["layer"] in names for e in obj.events if e["op"] == "layer"
+    ):
+        raise ValueError(f"Duplicate layer prefix: {prefix}")
+    # Replay locally to resolve folder-aware stacking and moves before
+    # mapping the object's layers into the character's coordinate system.
+    render = Renderer(obj)
+    for index, event in enumerate(obj.events):
+        render.advance(index + 1)
+        e = _scoped(event, prefix)
+        if e["op"] in ("move", "layer") and not e.get("clip"):
+            base = render.layers[event["layer"]]
+            pos = render.bases.index(base) + 1
+            e["below"] = (
+                prefix + "・" + render.bases[pos].name
+                if pos < len(render.bases)
+                else ceiling
+            )
+        art.events.append(e)
+    _check_finished(render)
+    art.anchors.update({prefix + "・" + key: xy for key, xy in obj.anchors.items()})
+
+
+def compose(args):
+    layout = json.loads(args.layout.read_text(encoding="utf-8"))
+    root = args.layout.resolve().parent
+    character = root / layout["character"]
+    if args.out.suffix != ".json" or args.out.exists():
+        raise ValueError("Choose a new .json file to keep existing histories")
+    if _digest(character) != layout["character_hash"]:
+        raise ValueError("Character changed. Review placement again with sheet")
+    art = Drawing.load(character)
+    render = Renderer(art).advance()
+    _check_finished(render)
+    bottom = render.bases[0].name
+    del render
+    if not layout["objects"]:
+        raise ValueError("No object histories to compose")
+    # Append scenery only after the character. Back-to-front order within
+    # each plane follows the placement preview, regardless of file names.
+    for plane, title in PLANES.items():
+        for item in layout["objects"]:
+            if item["plane"] not in PLANES:
+                raise ValueError("Unknown placement plane")
+            if item["plane"] != plane:
+                continue
+            prefix = "/".join((title, item["family"], item["name"]))
+            obj = Drawing.load(root / item["drawing"])
+            if (
+                obj.rough_id != item["guide_hash"]
+                or _digest(root / item["guide"]) != item["guide_hash"]
+            ):
+                raise ValueError(f"Wrong placement guide for {prefix}")
+            _append(art, obj, prefix, bottom if plane == "background" else None)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.out.parent) as folder:
+        result = Path(folder) / "scene.json"
+        art.save(result)
+        result.replace(args.out)
+    print(args.out)
+
+
 def register(sub):
     cmd = sub.add_parser(
         "sheet", help="crop object sheets and place guides on the completed canvas"
     )
     cmd.add_argument("plan", type=Path)
+    cmd.add_argument("-o", "--out", type=Path, required=True)
+
+    cmd = sub.add_parser(
+        "compose", help="append finished background and foreground histories"
+    )
+    cmd.add_argument("layout", type=Path)
     cmd.add_argument("-o", "--out", type=Path, required=True)

@@ -202,7 +202,7 @@ class Drawing:
             "height": self.height,
             "events": self.events,
         }
-        if self.rough_id is not None:
+        if self.rough_id is not None or self.anchors:
             data.update(anchors=self.anchors, rough_id=self.rough_id)
         Path(file).write_text(
             json.dumps(
