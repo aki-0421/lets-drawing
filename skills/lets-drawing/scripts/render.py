@@ -1,0 +1,205 @@
+"""Replay the record into cropped raster layers. Composite only damaged pixels."""
+
+import math
+
+import skia
+from PIL import Image
+
+from brush import brush, geometry
+from drawing import MODES
+
+# A clipping stack is blended against the base's straight RGB. Apply its
+# coverage just once after blending, even at partially transparent edges.
+OPAQUE = skia.ColorFilters.Matrix(
+    [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+    ]
+)
+
+
+def rgba(image):
+    return Image.fromarray(image.toarray(colorType=skia.ColorType.kRGBA_8888_ColorType))
+
+
+def union(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+
+
+def intersect(a, b):
+    l, t, r, btm = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (l, t, r, btm) if l < r and t < btm else None
+
+
+class RasterLayer:
+    def __init__(self, event, bounds, scale):
+        self.name = event["layer"]
+        self.clip = event["clip"]
+        self.children = []
+        self.bounds = bounds or (0, 0, 1, 1)
+        self.left, self.top, right, bottom = self.bounds
+        self.surface = skia.Surface(right - self.left, bottom - self.top)
+        canvas = self.surface.getCanvas()
+        canvas.clear(0)
+        canvas.translate(-self.left, -self.top)
+        canvas.scale(scale, scale)
+        self.update(event)
+
+    def update(self, event):
+        for key in ("mode", "opacity", "visible"):
+            if key in event:
+                setattr(self, key, event[key])
+
+    def image(self):
+        return self.surface.makeImageSnapshot()
+
+    def composite(self, canvas, dirty, hidden):
+        if not self.visible or self.opacity == 0 or self.name in hidden:
+            return
+        box = intersect(self.bounds, dirty)
+        if box is None:
+            return
+        left, top = self.left, self.top
+        image = self.image()
+        if self.children:
+            left, top, right, bottom = box
+            stack = skia.Surface(right - left, bottom - top)
+            work = stack.getCanvas()
+            work.translate(-left, -top)
+            work.drawImage(
+                image, self.left, self.top, paint=skia.Paint(ColorFilter=OPAQUE)
+            )
+            for layer in self.children:
+                layer.composite(work, box, hidden)
+            work.drawImage(
+                image,
+                self.left,
+                self.top,
+                paint=skia.Paint(BlendMode=skia.BlendMode.kDstIn),
+            )
+            image = stack.makeImageSnapshot()
+        paint = skia.Paint(
+            Alpha=round(255 * self.opacity),
+            BlendMode=getattr(skia.BlendMode, "k" + MODES[self.mode]),
+        )
+        canvas.drawImage(image, left, top, paint=paint)
+
+
+class Renderer:
+    def __init__(self, drawing, scale=1, hidden=()):
+        self.drawing = drawing
+        self.scale = scale
+        self.width = max(1, round(drawing.width * scale))
+        self.height = max(1, round(drawing.height * scale))
+        self.full = (0, 0, self.width, self.height)
+        self.hidden = set(hidden)
+        self.dirty = self.full
+        self.surface = skia.Surface(self.width, self.height)
+        self.layers = {}
+        self.bases = []
+        self.paths = {}
+        self.bounds = {}
+        self.cursor = 0
+        for index, e in enumerate(drawing.events):
+            if e["op"] != "paint":
+                continue
+            path = geometry(e)
+            l, t, r, b = path.getBounds()
+            pad = 2 + (e.get("width", 0) + 4 * e["blur"]) * scale
+            box = intersect(
+                self.full,
+                (
+                    math.floor(l * scale - pad),
+                    math.floor(t * scale - pad),
+                    math.ceil(r * scale + pad),
+                    math.ceil(b * scale + pad),
+                ),
+            )
+            self.paths[index] = path, box
+            name = e["layer"]
+            self.bounds[name] = union(self.bounds.get(name), box)
+
+    def stack(self):
+        for base in self.bases:
+            yield base
+            yield from base.children
+
+    def _insert(self, layer, below):
+        if below is None:
+            self.bases.append(layer)
+        else:
+            self.bases.insert(self.bases.index(self.layers[below]), layer)
+
+    def _apply(self, index, event):
+        op = event["op"]
+        if op == "stage":
+            return
+        name = event["layer"]
+        if op == "layer":
+            layer = RasterLayer(event, self.bounds.get(name), self.scale)
+            self.layers[name] = layer
+            if layer.clip is None:
+                self._insert(layer, event["below"])
+            else:
+                self.layers[layer.clip].children.append(layer)
+            return
+        layer = self.layers[name]
+        damage = layer.bounds
+        if op == "paint":
+            path, damage = self.paths[index]
+            layer.surface.getCanvas().drawPath(path, brush(event))
+        elif op == "move":
+            self.bases.remove(layer)
+            self._insert(layer, event["below"])
+        elif op == "set":
+            layer.update(event)
+        else:
+            raise ValueError(f"Unknown action: {op}")
+        self.dirty = union(self.dirty, damage)
+
+    def advance(self, end=None):
+        if end is None:
+            end = len(self.drawing.events)
+        if not self.cursor <= end <= len(self.drawing.events):
+            raise ValueError("History can only advance to an existing event")
+        while self.cursor < end:
+            self._apply(self.cursor, self.drawing.events[self.cursor])
+            self.cursor += 1
+        return self
+
+    def snapshot(self):
+        if self.dirty:
+            canvas = self.surface.getCanvas()
+            canvas.save()
+            canvas.clipRect(skia.Rect.MakeLTRB(*self.dirty))
+            canvas.clear(0)
+            for layer in self.bases:
+                layer.composite(canvas, self.dirty, self.hidden)
+            canvas.restore()
+            self.dirty = None
+        return self.surface.makeImageSnapshot()
+
+    def preview(self):
+        return rgba(self.snapshot())

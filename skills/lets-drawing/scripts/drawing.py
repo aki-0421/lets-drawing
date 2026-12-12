@@ -1,0 +1,171 @@
+"""A drawing is an ordered, JSON-serializable record of pen and layer actions."""
+
+import json
+import math
+from pathlib import Path
+
+MODES = {
+    "normal": "SrcOver",
+    "multiply": "Multiply",
+    "screen": "Screen",
+    "overlay": "Overlay",
+    "soft_light": "SoftLight",
+    "hard_light": "HardLight",
+    "darken": "Darken",
+    "lighten": "Lighten",
+    "color_dodge": "ColorDodge",
+    "color_burn": "ColorBurn",
+}
+
+
+def linear(start, end, *colors):
+    return {"type": "linear", "start": start, "end": end, "colors": colors}
+
+
+def radial(center, radius, *colors):
+    return {"type": "radial", "center": center, "radius": radius, "colors": colors}
+
+
+def _positive(value):
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError(f"Expected a positive number, got {value}")
+    return value
+
+
+def _opacity(value):
+    if not 0 <= value <= 1:
+        raise ValueError("Opacity must be between 0 and 1")
+    return value
+
+
+class Layer:
+    def __init__(self, drawing, name):
+        self.drawing = drawing
+        self.name = name
+
+    def _record(self, op, **params):
+        self.drawing.events.append(dict(op=op, layer=self.name, **params))
+
+    def set(self, *, visible=None, opacity=None, mode=None):
+        changes = {}
+        if visible is not None:
+            changes["visible"] = bool(visible)
+        if opacity is not None:
+            changes["opacity"] = _opacity(opacity)
+        if mode is not None:
+            if mode not in MODES:
+                raise ValueError(f"Unsupported blend mode {mode}")
+            changes["mode"] = mode
+        self._record("set", **changes)
+
+    def move(self, *, below=None):
+        """Move the base and all its clipped layers together."""
+        self.drawing._base(self)
+        if below is self:
+            raise ValueError("A layer cannot be moved below itself")
+        self._record("move", below=self.drawing._base(below))
+
+    def _paint(self, geometry, color, opacity=1, blur=0, erase=False):
+        if blur < 0:
+            raise ValueError("Blur must be non-negative")
+        self._record(
+            "paint",
+            **geometry,
+            color=color,
+            opacity=_opacity(opacity),
+            blur=blur,
+            erase=erase,
+        )
+
+    def stroke(self, path, color, width, *, pressure=None, **style):
+        if pressure is not None and (
+            len(pressure) < 2 or min(pressure) < 0 or max(pressure) == 0
+        ):
+            raise ValueError("Use at least two nonnegative pressure samples")
+        self._paint(
+            dict(path=path, width=_positive(width), pressure=pressure), color, **style
+        )
+
+    def fill(self, path, color, **style):
+        self._paint(dict(path=path), color, **style)
+
+    def ellipse(self, cx, cy, rx, ry, color, **style):
+        self._paint(
+            dict(ellipse=[cx, cy, _positive(rx), _positive(ry)]), color, **style
+        )
+
+    def wash(self, color, **style):
+        self._paint(
+            dict(rect=[0, 0, self.drawing.width, self.drawing.height]), color, **style
+        )
+
+
+class Drawing:
+    def __init__(self, width, height):
+        if any(type(n) is not int or not 1 <= n <= 30000 for n in (width, height)):
+            raise ValueError("PSD dimensions must be integers in 1..30000")
+        self.width, self.height = width, height
+        self.events = []
+        self._bases = set()
+        self._layers = {}
+
+    def stage(self, name, weight=1):
+        self.events.append(dict(op="stage", name=name, weight=_positive(weight)))
+
+    def _base(self, layer):
+        if layer is None:
+            return None
+        if layer not in self._bases:
+            raise ValueError("Expected a base layer of this drawing")
+        return layer.name
+
+    def layer(
+        self, name, *, clip=None, below=None, mode="normal", opacity=1, visible=True
+    ):
+        if not name or name in self._layers:
+            raise ValueError(f"Layer names must be unique and nonempty: {name!r}")
+        if clip is not None and below is not None:
+            raise ValueError("A clipped layer is placed automatically above its base")
+        if mode not in MODES:
+            raise ValueError(f"Unsupported blend mode {mode}")
+        layer = Layer(self, name)
+        layer._record(
+            "layer",
+            clip=self._base(clip),
+            below=self._base(below),
+            mode=mode,
+            opacity=_opacity(opacity),
+            visible=visible,
+        )
+        self._layers[name] = layer
+        if clip is None:
+            self._bases.add(layer)
+        return layer
+
+    def __getitem__(self, name):
+        return self._layers[name]
+
+    def save(self, file):
+        data = dict(version=1, width=self.width, height=self.height, events=self.events)
+        Path(file).write_text(
+            json.dumps(
+                data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+            ),
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def load(cls, file):
+        data = json.loads(Path(file).read_text(encoding="utf-8"))
+        if data["version"] != 1:
+            raise ValueError("Unsupported drawing history version")
+        drawing = cls(data["width"], data["height"])
+        drawing.events = data["events"]
+        for event in drawing.events:
+            if event["op"] == "layer":
+                name = event["layer"]
+                layer = Layer(drawing, name)
+                drawing._layers[name] = layer
+                if event["clip"] is None:
+                    drawing._bases.add(layer)
+        return drawing
