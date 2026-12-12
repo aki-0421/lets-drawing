@@ -34,6 +34,10 @@ Node.js 18 以上、初回のネット接続、アーカイブ展開用の tar �
 
 [手描きのアニメ塗り](skills/lets-drawing/references/painting.md)を標準にし、影、艶、色トレスを部位ごとに編集できる形で残します。[線画の検査とレイヤー設計](docs/illustration/layers-and-cleanup.md)に編集単位と合成方法をまとめています。
 
+## レイヤーブレンド
+
+[26種類の描画モードと使いどころ](skills/lets-drawing/references/blending.md)をまとめています。例えば、髪の明暗を残した色替えには `color`、虹彩の色相の調整には `hue`、金具の小さな光には `linear_dodge` が使えます。`info --layers` で対象を探し、`preview --try-blend` で同じ筆跡に複数の設定を試せます。比較中は元の絵と履歴を保持します。
+
 ## 依頼例
 
 > $lets-drawing 添付した三面図、表情集、衣装詳細をもとに、縦長のイラストを描いてください。まず画像生成で構図を3案見せてください。私が選んだら、髪の艶と肌の柔らかさを大切に、完成まで進めてください。PSD、PNG、タイムラプスもお願いします。

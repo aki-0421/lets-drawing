@@ -27,7 +27,7 @@ glow.stroke("M202 282 Q227 272 296 281", "#ffd7bb", 18, pressure=[.05, 1, .5, .0
 
 - `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。
 - `art.layer("固有名")` は最上段に追加し、`below=既存の下地` はその直下に挿入。普通のレイヤーはすべて下地にできる。`clip=下地` はその下地のクリップ列の一番上に自動配置。クリップした層をさらに下地にしない。
-- `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。描画モードは `normal multiply screen overlay soft_light hard_light darken lighten color_dodge color_burn linear_dodge linear_burn`。
+- `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。使用できる26種類のモードと部位別の試し値は[レイヤーブレンド](blending.md)を参照。
 - `stroke(SVGパス, 色, 太さ)` は丸端。筆圧指定時は経路長に沿って等間隔の倍率を補間する。抜きは `pressure=[.8,1,1,.75,.05]` など。一本の線に一回呼ぶ。`fill(SVGパス, 色)` は偶奇規則で穴も表現できる。`ellipse(中心x, 中心y, 半径x, 半径y, 色)`、`wash(色)` は楕円と全面塗り。
 - 各操作の `opacity=0..1` は一筆の濃さ、`blur=数値` はぼかしの σ、`erase=True` はそのレイヤーの透明度を削る。色は `#RRGGBB`、`#RRGGBBAA`、`linear(始点, 終点, 色1, 色2, ...)`、`radial(中心, 半径, 色1, 色2, ...)`。筆圧と不透明度を分ける。
 - `art = Drawing.load("final/art.json")` からの追記も可能。`art["髪"]` で既存層を取り出す。元の線や塗りを直すなら、レシピの該当の一筆を変更し、後続の塗り分けを再確認する。修正前の履歴は別名で残す。
@@ -47,12 +47,16 @@ node "$S/scripts/run.mjs" preview art.py -o review/check.png --gray --mirror --m
 node "$S/scripts/run.mjs" preview art.py -o review/face.png --crop 110 140 400 300 --zoom 2
 node "$S/scripts/run.mjs" preview art.py -o review/before.png --compare --hide '髪・反射' --hide '髪・投影'
 node "$S/scripts/run.mjs" info art.py
+node "$S/scripts/run.mjs" info art.py --layers
+node "$S/scripts/run.mjs" preview art.py -o review/blends.png --max-edge 600 \
+  --try-blend '髪・反射' screen 0.25 --try-blend '髪・反射' linear_light 0.10
 node "$S/scripts/run.mjs" export art.py -o final/art
 node "$S/scripts/run.mjs" timelapse final/art.json -o final/art.mp4 --fps 30 --seconds 45 --max-edge 1920
 ```
 
 - 各コマンドは `.py` と履歴 `.json` の両方を読める。出力先は自動作成、同名ファイルは置き換わる。`export` は拡張子を付けない。PNG・PSD・JSON を同じ名前で保存する。PSD は各層のラスターデータを保持する。PSD 上の後編集は JSON には戻らない。
 - `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。`--compare` を足すと左に途中経過（`--until`）や効果を隠した版（`--hide`）、右に現在の絵を同じ範囲と倍率で表示する。プレビューの一時的な表示変更は履歴に混ざらない。
+- `info --layers` は下から順に層名、フォルダー、モード、不透明度、クリップ先、表示とマスクの有無を返す。`preview --try-blend 層名 モード 不透明度` は左端に現在の状態、右に各試行を指定順で並べる。不透明度は0〜1。各試行は独立し、`--until` や `--hide` があれば全列に適用する。対象とクリップ元は表示しておく。`--compare` とは併用しない。
 - 動画は冒頭に完成1秒、末尾に完成3秒。透明部は白。描画・表示変更・移動は各操作を少なくとも1フレームずつ見せ、長い線は筆の進みに沿って途中も表示する。`--seconds` は本編の目標秒数。全操作が入らないときは本編を自動延長する。余りの時間を工程の weight に応じて配分するため、着彩を長く見せたい場合は本編の目標秒数を伸ばし、塗り工程の weight を増やす。
 
 人物単独が標準。`--paper` の色は確認用で保存履歴に加えない。背景資料や追加指示がある場合は、先に人物単独を保存してから[オブジェクトの追加](objects.md)へ進む。
