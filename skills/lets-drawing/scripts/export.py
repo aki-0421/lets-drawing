@@ -6,16 +6,22 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import skia
-from PIL import Image
+from PIL import Image, ImageCms
 from psd_tools import PSDImage
-from psd_tools.constants import BlendMode
+from psd_tools.constants import BlendMode, Resource
+from psd_tools.psd.image_resources import ImageResource
 from render import Renderer, rgba
+
+SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
 
 
 def save_psd(renderer, target):
     if renderer.scale != 1 or renderer.hidden:
         raise ValueError("Export PSD from a full resolution, unfiltered render")
     psd = PSDImage.new("RGBA", (renderer.width, renderer.height))
+    psd.image_resources[Resource.ICC_PROFILE] = ImageResource(
+        key=Resource.ICC_PROFILE, data=SRGB
+    )
     for layer in renderer.stack():
         image = rgba(layer.image())
         box = image.getbbox() or (0, 0, 1, 1)

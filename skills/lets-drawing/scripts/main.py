@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from drawing import Drawing
-from export import save_movie, save_psd
+from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
 from render import Renderer
 
@@ -141,7 +141,7 @@ def main():
         tmp = Path(folder)
         if args.command == "export":
             renderer = Renderer(art).advance()
-            renderer.preview().save(tmp / "art.png")
+            renderer.preview().save(tmp / "art.png", icc_profile=SRGB)
             art.save(tmp / "art.json")
             save_psd(renderer, tmp / "art.psd")
             for ext in ("json", "png", "psd"):
@@ -154,7 +154,7 @@ def main():
                 parser.error(f"{args.command} output must end in {ext}")
             file = tmp / out.name
             if args.command == "preview":
-                preview(art, args).save(file)
+                preview(art, args).save(file, icc_profile=SRGB)
             else:
                 w, h, count = save_movie(
                     art, file, fps=args.fps, edge=args.max_edge, seconds=args.seconds

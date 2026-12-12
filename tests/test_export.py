@@ -1,6 +1,6 @@
 import imageio_ffmpeg
 import pytest
-from drawing import Drawing
+from drawing import MODES, Drawing
 from export import save_movie, save_psd, timeline
 from psd_tools import PSDImage
 from psd_tools.constants import BlendMode
@@ -56,3 +56,22 @@ def test_mp4_contains_intro_brush_order_and_hold(tmp_path):
     assert len(frames) == 10
     assert frames[0][2] > 230 and frames[2][0] > 230
     assert frames[3][2] > 230 and frames[-1][2] > 230
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_recomposite_native_layers_without_merged_preview(tmp_path, mode):
+    pytest.importorskip("psd_tools.composite")
+    d = Drawing(16, 16)
+    d.layer("背景").wash("#50a053")
+    base = d.layer("下地", opacity=0.75)
+    base.fill("M2 2H13V13H2Z", "#f2847e90")
+    d.layer("反射", mode=mode, clip=base, opacity=0.66).wash("#462fe0")
+    d.layer("陰", mode="multiply", clip=base, opacity=0.32).wash("#fe5f70")
+    path = tmp_path / "mix.psd"
+    rendered = Renderer(d).advance()
+    save_psd(rendered, path)
+    recomposed = PSDImage.open(path).composite(force=True)
+    for pos in [(5, 5), (0, 0)]:
+        assert recomposed.getpixel(pos) == pytest.approx(
+            rendered.preview().getpixel(pos), abs=2
+        )

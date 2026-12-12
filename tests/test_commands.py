@@ -3,6 +3,8 @@ import sys
 from pathlib import Path
 
 from PIL import Image
+from psd_tools import PSDImage
+from psd_tools.constants import Resource
 
 SCRIPT = Path(__file__).resolve().parents[1] / "skills/lets-drawing/scripts/main.py"
 
@@ -23,7 +25,12 @@ art.layer("red").wash("#ff0000")
         subprocess.run([sys.executable, SCRIPT, *args], cwd=tmp_path, check=True)
 
     run("export", source, "-o", "v1.0/picture")
-    assert (tmp_path / "v1.0/picture.psd").exists()
+    psd = PSDImage.open(tmp_path / "v1.0/picture.psd")
+    with Image.open(tmp_path / "v1.0/picture.png") as png:
+        assert (
+            psd.image_resources.get_data(Resource.ICC_PROFILE)
+            == png.info["icc_profile"]
+        )
     run(
         "preview",
         "v1.0/picture.json",
