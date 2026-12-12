@@ -53,44 +53,50 @@ def _start(art, alpha, digest, threshold):
     )
 
 
-def _eye_paint(art, plan, pages):
+def _defer_face(art, plan, pages, group, assigned):
     guide = next(e for e in art.events if e["op"] == "guide")
-    current = guide.get("eye_paint", {})
-    eyes = plan.get("eye_paint", current)
+    current = guide.get(group, {})
+    eyes = plan.get(group, current)
     if not isinstance(eyes, dict) or not set(eyes) <= {"left", "right"}:
-        raise ValueError("Use left and right for eye_paint, as seen on the canvas")
+        raise ValueError(f"Use left and right for {group} as seen on the canvas")
     if current and eyes != current:
-        raise ValueError("Keep the same eye_paint selection across batches")
+        raise ValueError("Keep the same facial detail selection across batches")
     deferred, partial = set(), set()
     for ids in eyes.values():
         if not isinstance(ids, list) or not ids:
             raise ValueError("List the eye detail line IDs for each side")
         for spec in ids:
             key = spec.get("line") if isinstance(spec, dict) else spec
-            if not isinstance(key, str) or key in deferred or key in partial:
+            if not isinstance(key, str) or key in assigned:
                 raise ValueError(f"Invalid or repeated eye detail {key}")
+            assigned.add(key)
             if not current and not any(
-                key in p.get("lines", {}) for p in pages.values()
+                key in p.get("lines", {}) or key in p.get("splits", {})
+                for p in pages.values()
             ):
                 raise ValueError(f"Unknown eye detail {key}. Include the full page")
             if isinstance(spec, dict):
                 keep = np.asarray(spec.get("keep"), dtype=float)
                 if keep.shape != (2, 2) or not np.isfinite(keep).all():
-                    raise ValueError("Choose two endpoints to keep the eyelid")
+                    raise ValueError("Choose both endpoints of the ink to keep")
                 partial.add(key)
             else:
                 deferred.add(key)
     if deferred or partial:
-        guide["eye_paint"] = eyes
+        guide[group] = eyes
         for item in [*art.events, *plan["strokes"]]:
             whole = {
                 item.get("line"),
                 item.get("rough_line"),
                 *item.get("lines", []),
                 *item.get("rough_lines", []),
+                *item.get("source_lines", []),
             }
+            whole.update(k.split(".")[0] for k in list(whole) if isinstance(k, str))
             if whole & (deferred | partial) or set(item.get("covers", [])) & deferred:
-                raise ValueError("Keep eye_paint details out of the ink strokes")
+                raise ValueError(
+                    "Keep eye_paint and brow_paint details out of the ink strokes"
+                )
 
 
 def _resolve(ref, pages, anchors, page):
@@ -334,7 +340,9 @@ def draw_plan(plan, root, allow_merge=False):
             raise ValueError("Use the same threshold for the page and the plan")
     default = next(iter(pages)) if len(pages) == 1 else None
     _start(art, alpha, digest, threshold)
-    _eye_paint(art, plan, pages)
+    assigned = set()
+    for group in ("eye_paint", "brow_paint"):
+        _defer_face(art, plan, pages, group, assigned)
     runs = {}
     if any("line" in row or "lines" in row for row in plan["strokes"]):
         runs = {

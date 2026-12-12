@@ -190,3 +190,26 @@ def test_lower_lid_stays_mandatory_when_iris_shares_its_run(tmp_path):
     plan["strokes"].pop()
     art, _ = draw_plan(plan, tmp_path)
     assert not inspect(art, tmp_path / "rough.png")[0]["passed"]
+
+
+def test_eyelid_and_brow_stay_out_of_ink_until_paint(tmp_path):
+    alpha = np.zeros((90, 160), np.uint8)
+    alpha[[20, 39, 61], 10:145] = 255
+    plan, _ = reviewed(tmp_path, alpha)
+    plan.update(
+        eye_paint={"left": ["L2"]},
+        brow_paint={"left": ["L1"]},
+        strokes=plan["strokes"][2:],
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    report, _ = inspect(art, tmp_path / "rough.png")
+    assert report["passed"] and report["total"] == 1
+    assert "L2" in report["eye_paint"]["left"] and "L1" in report["brow_paint"]["left"]
+    assert all(e.get("rough_line") not in ("L1", "L2") for e in art.events)
+    art.stage("paint")
+    face = art.face_layers(below=art["ink"])
+    assert face["left"]["eye"].name != face["left"]["brow"].name
+    assert face["left"]["eye"].name != face["right"]["eye"].name
+    plan["brow_paint"]["left"] = ["L2"]
+    with pytest.raises(ValueError, match="repeated"):
+        draw_plan(plan, tmp_path)

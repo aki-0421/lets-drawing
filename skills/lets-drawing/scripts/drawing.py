@@ -175,6 +175,18 @@ class Drawing:
             self._bases.add(layer)
         return layer
 
+    def face_layers(self, *, below=None, folder="人物/顔"):
+        """Create independent left/right eye and brow bases at paint time."""
+        return {
+            side: {
+                key: self.layer(
+                    f"{label}・{part}", below=below, folder=f"{folder}/{label}"
+                )
+                for key, part in (("eye", "目"), ("brow", "眉"))
+            }
+            for side, label in (("left", "画面左"), ("right", "画面右"))
+        }
+
     def _retire(self, name):
         self._retired.add(name)
         self._bases.discard(self._layers.pop(name))

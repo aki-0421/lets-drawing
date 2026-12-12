@@ -41,14 +41,24 @@ def _correct(targets, record, source, size):
         if name in seen or name not in targets or not edit.get("reason", "").strip():
             raise ValueError("Supply one reason and replacement per known line")
         seen.add(name)
-        xy = np.asarray(edit.get("points", []), dtype=float)
-        if xy.ndim != 2 or xy.shape[1] != 2 or len(xy) < 2 or not np.isfinite(xy).all():
-            raise ValueError("Each correction needs an ordered replacement curve")
-        if np.any(xy < 0) or np.any(xy >= size):
-            raise ValueError("The corrected path must be on the canvas")
-        # Substitute only this run. Adjacent lines inside its box remain mandatory.
-        spans, _ = fit_run(xy, edit.get("fit_error", 0.65))
-        targets[name] = samples(spans)[1]
+        paths = edit.get("paths", [edit.get("points", [])])
+        if not paths or ("points" in edit and "paths" in edit):
+            raise ValueError("Supply one or more ordered replacement curves")
+        replacement = []
+        for points in paths:
+            xy = np.asarray(points, dtype=float)
+            if (
+                xy.ndim != 2
+                or xy.shape[1] != 2
+                or len(xy) < 2
+                or not np.isfinite(xy).all()
+            ):
+                raise ValueError("Each correction needs an ordered replacement curve")
+            if np.any(xy < 0) or np.any(xy >= size):
+                raise ValueError("The corrected path must be on the canvas")
+            spans, _ = fit_run(xy, edit.get("fit_error", 0.65))
+            replacement.append(samples(spans)[1])
+        targets[name] = np.vstack(replacement)
 
 
 def _visible(art, targets):
@@ -134,30 +144,38 @@ def inspect(art, rough, tolerance=2, corrections=None):
     }
     if not raw:
         raise ValueError("No lines detected in the rough")
-    eye_paint = {}
+    face = {}
     deferred = []
+    assigned = set()
     targets = raw.copy()
-    for side, ids in guide.get("eye_paint", {}).items():
-        eye_paint[side] = {}
-        for spec in ids:
-            key = spec["line"] if isinstance(spec, dict) else spec
-            if key not in targets or any(key in table for table in eye_paint.values()):
-                raise ValueError(f"Unknown or repeated eye detail {key}")
-            path = targets.pop(key)
-            if isinstance(spec, dict):
-                # An iris contour may continue along the lower eyelid.
-                d = np.linalg.norm(np.asarray(spec["keep"])[:, None] - path, axis=2)
-                a, b = sorted(np.argmin(d, axis=1))
-                if a == b or d.min(axis=1).max() > 2 or (a == 0 and b == len(path) - 1):
-                    raise ValueError(
-                        f"{key}: choose a proper eyelid interval on the run"
-                    )
-                targets[key] = path[a : b + 1]
-                parts = [p for p in (path[: a + 1], path[b:]) if len(p) > 1]
-            else:
-                parts = [path]
-            deferred.extend(parts)
-            eye_paint[side][key] = [simplify(p).round(3).tolist() for p in parts]
+    for group in ("eye_paint", "brow_paint"):
+        eye_paint = face[group] = {}
+        for side, ids in guide.get(group, {}).items():
+            eye_paint[side] = {}
+            for spec in ids:
+                key = spec["line"] if isinstance(spec, dict) else spec
+                if key not in targets or key in assigned:
+                    raise ValueError(f"Unknown or repeated eye detail {key}")
+                assigned.add(key)
+                path = targets.pop(key)
+                if isinstance(spec, dict):
+                    # A brow or eyelash can be detected together with a lock of hair.
+                    d = np.linalg.norm(np.asarray(spec["keep"])[:, None] - path, axis=2)
+                    a, b = sorted(np.argmin(d, axis=1))
+                    if (
+                        a == b
+                        or d.min(axis=1).max() > 2
+                        or (a == 0 and b == len(path) - 1)
+                    ):
+                        raise ValueError(
+                            f"{key}: choose a proper ink interval on the run"
+                        )
+                    targets[key] = path[a : b + 1]
+                    parts = [p for p in (path[: a + 1], path[b:]) if len(p) > 1]
+                else:
+                    parts = [path]
+                deferred.extend(parts)
+                eye_paint[side][key] = [simplify(p).round(3).tolist() for p in parts]
     if not targets:
         raise ValueError("No contours left for the ink check")
     if corrections is not None:
@@ -224,7 +242,7 @@ def inspect(art, rough, tolerance=2, corrections=None):
         "threshold": threshold,
         "tolerance": tolerance,
         "detected": len(raw),
-        "eye_paint": eye_paint,
+        **face,
         "total": len(rows),
         "matched": len(rows) - len({item["line"] for item in issues}),
         "missing": sum(r["missing"] for r in rows.values()),
