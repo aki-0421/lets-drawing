@@ -199,7 +199,14 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85, stabil
 
 
 def underlay(
-    drawing, lines, *, opacity=0.30, color="#46536e", width=None, name="清書用下絵"
+    drawing,
+    lines,
+    *,
+    opacity=0.30,
+    color="#46536e",
+    width=None,
+    name="清書用下絵",
+    folder=None,
 ):
     """Place the cleaned rough in one step, independent of the artist's strokes."""
     if width is None:
@@ -207,7 +214,7 @@ def underlay(
     paths = [line.path for line in lines]
     if not paths or width <= 0:
         raise ValueError("A guide needs extracted curves and a positive width")
-    guide = drawing.layer(name, opacity=opacity)
+    guide = drawing.layer(name, opacity=opacity, folder=folder)
     guide._record(
         "guide",
         path=" ".join(paths),

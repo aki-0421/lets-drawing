@@ -28,7 +28,7 @@ from curves import smooth_path
 lines = trace("concept/line.png", art, stabilize=3)
 line_map("concept/line.png", art, lines, "plan.png", start=0, end=30)
 art.stage("清書用下絵")
-guide = underlay(art, lines, opacity=.30)
+guide = underlay(art, lines, opacity=.30, folder="資料")
 ink = art.layer("輪郭", folder="人物/線画")
 # Assign IDs and start positions from the actual plan.
 for name, ids, start, flow in [

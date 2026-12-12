@@ -108,7 +108,7 @@ def test_clean_rough_is_a_single_faint_guide_then_hidden_for_psd(tmp_path):
     d = Drawing(80, 80)
     lines = trace(source, d)
     d.stage("下絵")
-    guide = underlay(d, lines, width=4)
+    guide = underlay(d, lines, width=4, folder="資料")
     d.stage("清書")
     ink = d.layer("主線")
     lines[0].draw(ink, "#000", 4)
@@ -126,5 +126,6 @@ def test_clean_rough_is_a_single_faint_guide_then_hidden_for_psd(tmp_path):
     assert r.advance().preview().getpixel((40, 60))[3] == 0
     save_psd(r, tmp_path / "layers.psd")
     psd = PSDImage.open(tmp_path / "layers.psd")
-    assert psd[0].opacity == 76 and not psd[0].visible
-    assert psd[0].name == "清書用下絵"
+    assert psd[0].name == "資料"
+    assert psd[0][0].opacity == 76 and not psd[0][0].visible
+    assert psd[0][0].name == "清書用下絵"
