@@ -217,7 +217,7 @@ def _review(art, args, stem):
     seeds = json.loads(args.seeds.read_text(encoding="utf-8")) if args.seeds else {}
     regions = Regions(art, [art[name] for name in args.ink], close=0)
     issues = [
-        *inspect_strokes(art.events, args.ink, args.gap, args.radius),
+        *inspect_strokes(art.events, regions.visible_ink, args.gap, args.radius),
         *inspect_fills(regions, seeds, args.colors),
     ]
     for i, issue in enumerate(issues, 1):
@@ -235,6 +235,7 @@ def _review(art, args, stem):
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     report = {
         "fingerprint": digest,
+        "boundary_only": sorted(set(args.ink) - regions.visible_ink),
         "counts": Counter(i["kind"] for i in issues),
         "issues": issues,
     }

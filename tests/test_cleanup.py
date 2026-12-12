@@ -96,3 +96,19 @@ def test_detect_offset_echo_but_not_crossing_or_adjacent_tip(tmp_path):
         i["stroke"] for i in run(art, tmp_path)["issues"] if i["kind"] == "duplicate"
     ]
     assert matches == [2]
+
+
+def test_hidden_boundaries_close_regions_without_flagging_duplicate_ink(tmp_path):
+    d = Drawing(100, 70)
+    ink = d.layer("線")
+    ink.stroke("M10 10H90V60H10Z", "#422", 2)
+    separator = d.layer("boundary")
+    separator.stroke("M45 10V60", "#111", 2)
+    separator.stroke("M15 11H33", "#111", 2)
+    separator.set(visible=False)
+    points = tmp_path / "parts.json"
+    points.write_text(json.dumps({"a": [[20, 32]], "b": [[63, 32]]}))
+    report = run(d, tmp_path, "--ink", "boundary", "--seeds", str(points))
+    assert report["boundary_only"] == ["boundary"]
+    assert "leak" not in report["counts"] and "duplicate" not in report["counts"]
+    assert "leak" in run(d, tmp_path, "--seeds", str(points))["counts"]

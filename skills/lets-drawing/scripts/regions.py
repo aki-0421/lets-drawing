@@ -14,6 +14,8 @@ class Regions:
         self.drawing = drawing
         render = Renderer(drawing).advance()
         barrier = np.zeros((drawing.height, drawing.width), np.uint8)
+        self.visible_ink = set()
+        visible = np.zeros_like(barrier)
         for line in lines:
             if line.drawing is not drawing:
                 raise ValueError("Expected an ink layer of this drawing")
@@ -21,7 +23,10 @@ class Regions:
             x, y, r, b = layer.bounds
             ink = np.asarray(rgba(layer.image()).getchannel("A"))
             np.maximum(barrier[y:b, x:r], ink, out=barrier[y:b, x:r])
-        self.ink_alpha = Image.fromarray(barrier)
+            if layer.visible and layer.opacity > 0:
+                self.visible_ink.add(layer.name)
+                np.maximum(visible[y:b, x:r], ink, out=visible[y:b, x:r])
+        self.ink_alpha = Image.fromarray(visible)
         barrier = (barrier >= threshold).astype(np.uint8)
         if close:
             kernel = cv2.getStructuringElement(
