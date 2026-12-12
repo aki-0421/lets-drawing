@@ -158,10 +158,12 @@ class InkMerge:
                 x0, y0, x1, y1 = self._bounds(winner)
                 if r < x0 or b < y0 or x > x1 or y > y1:
                     continue
+                new_runs = winner.get("rough_lines") or [winner.get("rough_line")]
+                old_runs = loser.get("rough_lines") or [loser.get("rough_line")]
                 independent = (
-                    "rough_line" in loser
-                    and "rough_line" in winner
-                    and loser["rough_line"] != winner["rough_line"]
+                    None not in new_runs
+                    and None not in old_runs
+                    and set(old_runs).isdisjoint(new_runs)
                 )
                 for p in self._visible(loser):
                     for q in self._visible(winner):

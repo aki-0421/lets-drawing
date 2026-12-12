@@ -8,8 +8,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 from bezier import fit_run, nearest_on_curve, reviewed_fit
-from curves import path_data
+from curves import path_data, stabilize_points
 from drawing import Drawing
+from linework import connect, detect
 from merge import PRIORITIES, Conflict, InkMerge, layer_names
 from overlap import _controls, trim
 from PIL import Image, ImageDraw
@@ -122,19 +123,35 @@ def _contact(art, ref, pages, page):
     return np.round(xy, 3).tolist(), current
 
 
-def _selection(item, page):
-    if "line" in item:
-        if "points" in item or not page:
-            raise ValueError(
-                "Select a page and either a line or an ordered points list"
-            )
-        name = item["line"]
+def _selection(item, page, runs):
+    if sum(k in item for k in ("line", "lines", "points")) != 1:
+        raise ValueError("Use one of line, lines or points per pen action")
+    if "points" in item:
+        return item["points"]
+    keys = item["lines"] if "lines" in item else [item["line"]]
+    if (
+        not page
+        or not isinstance(keys, list)
+        or not keys
+        or len(set(keys)) != len(keys)
+    ):
+        raise ValueError("Choose unique lines and a single source page")
+    paths = []
+    for name in keys:
         row = page.get("lines", {}).get(name)
-        if not row or row["partial"]:
+        if not row or row["partial"] or name not in runs:
             raise ValueError(f"Choose complete line {name} from a full page")
-        ids = row["points"]
-        return ids[::-1] if item.get("reverse") else ids
-    return item["points"]
+        raw = runs[name]
+        chosen = [page["points"][str(k)] for k in row["points"]]
+        if not np.allclose(raw[[0, -1]], [chosen[0], chosen[-1]], atol=0.001):
+            raise ValueError(f"Stale selection {name}. Run suggest again")
+        paths.append(raw)
+    # Recover the full subpixel evidence after the artist has selected the
+    # runs. Filter across joins once, without pinning interior junctions.
+    p = stabilize_points(connect(paths), 2.3)
+    if item.get("reverse"):
+        p = p[::-1]
+    return p.round(3).tolist()
 
 
 def _check_chord(points, pages):
@@ -163,7 +180,7 @@ def _check_chord(points, pages):
         )
 
 
-def _stroke(art, item, pages, default_page):
+def _stroke(art, item, pages, default_page, runs):
     name = item["id"]
     if (
         not isinstance(name, str)
@@ -173,7 +190,7 @@ def _stroke(art, item, pages, default_page):
     ):
         raise ValueError(f"Each stroke needs a unique id: {name!r}")
     page = item.get("page", default_page)
-    refs = _selection(item, pages.get(page))
+    refs = _selection(item, pages.get(page), runs)
     points = []
     contacts = []
     for i, ref in enumerate(refs):
@@ -186,7 +203,7 @@ def _stroke(art, item, pages, default_page):
         else:
             points.append(_resolve(ref, pages, art.anchors, page))
     try:
-        if "line" in item:
+        if "line" in item or "lines" in item:
             spans, errors = fit_run(points, item.get("fit_error", 0.65))
             rejected = None
         else:
@@ -230,10 +247,13 @@ def _stroke(art, item, pages, default_page):
     art.events[-1]["priority"] = item["priority"]
     if "line" in item:
         art.events[-1]["rough_line"] = item["line"]
+    if "lines" in item:
+        art.events[-1]["rough_lines"] = item["lines"]
     if "covers" in item:
         keys = item["covers"]
         if (
             "line" in item
+            or "lines" in item
             or not isinstance(keys, list)
             or not keys
             or not all(isinstance(k, str) for k in keys)
@@ -269,6 +289,7 @@ def _stroke(art, item, pages, default_page):
         "id": name,
         "count": len(points),
         "line": item.get("line"),
+        "lines": item.get("lines"),
         "spans": len(spans),
         "contacts": contacts,
         "trims": cuts,
@@ -302,6 +323,12 @@ def draw_plan(plan, root, allow_merge=False):
     default = next(iter(pages)) if len(pages) == 1 else None
     _start(art, alpha, digest, threshold)
     _eye_paint(art, plan, pages)
+    runs = {}
+    if any("line" in row or "lines" in row for row in plan["strokes"]):
+        runs = {
+            f"L{i}": p
+            for i, p in enumerate(detect(alpha, 255 - np.asarray(gray), threshold), 1)
+        }
     old = set(art.anchors)
     for key, ref in plan.get("anchors", {}).items():
         if key in art.anchors:
@@ -341,7 +368,7 @@ def draw_plan(plan, root, allow_merge=False):
             if owners[edge] != item["layer"]:
                 skipped.append({"id": item["id"], "edge": edge, "owner": owners[edge]})
                 continue
-        fits.append(_stroke(art, item, pages, default))
+        fits.append(_stroke(art, item, pages, default, runs))
         event = art.events[-1]
         merged.extend(engine.stroke(event, allow_merge, pending))
     for join in plan.get("merges", []):

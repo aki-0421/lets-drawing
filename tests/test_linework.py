@@ -203,3 +203,32 @@ def test_pale_continuation_uses_original_tone_but_isolated_paper_noise_does_not_
     tone[48, 15:65] = 30
     paths = detect(np.where(tone > 50, tone, 0), tone)
     assert len(paths) == 1 and np.ptp(paths[0][:, 0]) > 70
+
+
+def test_reviewed_continuation_is_one_pen_action_with_two_checked_runs(tmp_path):
+    import pytest
+    from batch import draw_plan
+    from ink_check import inspect
+    from linework import connect, continuations
+
+    alpha = np.zeros((36, 130), np.uint8)
+    alpha[20, 10:72] = 255
+    alpha[20, 73:115] = 255
+    plan, _ = reviewed(tmp_path, alpha)
+    a, b = detect(alpha)
+    assert continuations({"L1": a, "L2": b})[0]["lines"] == ["L1", "L2"]
+    assert np.allclose(connect([a, b[::-1]])[:, 1], 20.5, atol=0.1)
+    plan.update(
+        strokes=[
+            {"id": "long", "priority": "new", "lines": ["L1", "L2"], "reverse": True}
+        ]
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["long.start"][0] > 110 and art.anchors["long.end"][0] < 11
+    assert sum("pen_id" in e for e in art.events) == 1
+    report, _ = inspect(art, tmp_path / "rough.png")
+    assert report["matched"] == 2 and report["passed"]
+    with pytest.raises(ValueError, match="continuation"):
+        connect(detect(lens()))
+    with pytest.raises(ValueError, match="continuation"):
+        connect([a, b + [0, 7]])

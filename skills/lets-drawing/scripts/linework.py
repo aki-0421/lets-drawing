@@ -189,3 +189,64 @@ def simplify(path, step=5, tolerance=0.55):
                 )
             )
     return p[sorted(indices)]
+
+
+def _direction(path):
+    distance = np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))
+    index = min(len(path) - 1, 1 + np.searchsorted(distance, 7))
+    v = path[index] - path[0]
+    return v / max(np.linalg.norm(v), 1e-8)
+
+
+def _compatible(a, b):
+    """The two arms point out of the join, away from each other."""
+    direction = -_direction(a)
+    other = _direction(b)
+    gap = b[0] - a[0]
+    size = np.linalg.norm(gap)
+    return (
+        size <= 3
+        and direction @ other >= np.cos(np.pi / 6)
+        and (size < 0.5 or min(gap @ direction, gap @ other) >= 0.6 * size)
+    )
+
+
+def continuations(paths):
+    """Propose local joins without deciding the artist's part or pen order."""
+    grid = {}
+    pairs = []
+    for name, path in paths.items():
+        for side in (path, path[::-1]):
+            if np.linalg.norm(side[0] - side[-1]) < 2:
+                continue
+            x, y = np.floor(side[0] / 4).astype(int)
+            for i in range(x - 1, x + 2):
+                for j in range(y - 1, y + 2):
+                    for prev, arm in grid.get((i, j), []):
+                        if prev != name and _compatible(arm, side):
+                            pairs.append(
+                                {"lines": [prev, name], "at": side[0].round(3).tolist()}
+                            )
+            grid.setdefault((x, y), []).append((name, side))
+    return pairs
+
+
+def connect(paths):
+    """Orient compatible runs in the reviewed order for a single global fit."""
+    path = paths[0]
+    for i, other in enumerate(paths[1:]):
+        choices = []
+        for forward in (path, path[::-1]) if i == 0 else (path,):
+            for following in (other, other[::-1]):
+                if _compatible(forward[::-1], following):
+                    choices.append((forward, following))
+        if len(choices) != 1:
+            raise ValueError(
+                "Choose a unique continuation within 3px and 30 degrees. Keep returning tips separate"
+            )
+        a, b = choices[0]
+        if np.linalg.norm(a[-1] - b[0]) < 0.5:
+            path = np.vstack([a[:-1], (a[-1] + b[0]) / 2, b[1:]])
+        else:
+            path = np.vstack([a, b])
+    return path

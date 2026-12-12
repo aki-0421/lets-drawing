@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from drawing import Drawing
-from linework import detect, simplify
+from linework import continuations, detect, simplify
 from PIL import Image, ImageDraw, ImageFont
 
 
@@ -171,6 +171,13 @@ def suggest(args):
         "box": box,
         "points": coords,
         "lines": lines,
+        "continuations": continuations(
+            {
+                key: np.asarray([coords[str(i)] for i in row["points"]])
+                for key, row in lines.items()
+                if not row["partial"]
+            }
+        ),
         "threshold": args.threshold,
         "step": args.step,
         "curve_error": args.curve_error,

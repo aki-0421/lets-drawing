@@ -51,7 +51,7 @@ def _correct(targets, record, source, size):
         targets[name] = samples(spans)[1]
 
 
-def _visible(art):
+def _visible(art, targets):
     names = layer_names(art.events)
     visible = {
         cut["back"]: cut["pieces"] for e in art.events for cut in e.get("trims", [])
@@ -86,7 +86,18 @@ def _visible(art):
                             f"{mark['pen_id']}: match covers to visible pieces in order"
                         )
                     key = ids[i]
-                yield mark["pen_id"], key, xy[valid]
+                path = xy[valid]
+                if "rough_lines" in mark:
+                    # Allocate each sample to exactly one run, even after trims.
+                    ids = mark["rough_lines"]
+                    closest = np.argmin(
+                        [_distance(path, targets[k]) for k in ids], axis=0
+                    )
+                    for j, k in enumerate(ids):
+                        if np.any(closest == j):
+                            yield mark["pen_id"], k, path[closest == j]
+                else:
+                    yield mark["pen_id"], key, path
 
 
 def _nearest_run(points, keys, bounds, targets):
@@ -158,7 +169,7 @@ def inspect(art, rough, tolerance=2, corrections=None):
     pen = ImageDraw.Draw(overlay)
     for part in deferred:
         pen.point(list(map(tuple, part)), fill="#da8a00")
-    for name, key, path in _visible(art):
+    for name, key, path in _visible(art, targets):
         if key is None:
             key = _nearest_run(path, keys, bounds, targets)
         if key not in targets:

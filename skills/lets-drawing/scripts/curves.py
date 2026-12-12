@@ -6,16 +6,9 @@ import cv2
 import numpy as np
 
 
-def _tangents(points, landmarks=False):
+def _tangents(points):
     # Estimate a shared tangent at each potential knot from both sides.
     n = len(points)
-    if landmarks:
-        # The spacing on either side of a selected apex can differ by 10x.
-        # Give the two incident directions equal influence on its tangent.
-        edges = np.diff(points, axis=0)
-        edges /= np.maximum(np.linalg.norm(edges, axis=1)[:, None], 1e-9)
-        v = np.vstack([edges[0], edges[:-1] + edges[1:], edges[-1]])
-        return v / np.maximum(1e-9, np.linalg.norm(v, axis=1)[:, None])
     closed = np.array_equal(points[0], points[-1])
     i = np.arange(n)
     radius = min(3, max(1, (n - 1) // 4))
@@ -47,7 +40,7 @@ def _fit(points, tangent, distance, first, last):
     curve = baseline + left * handles[0] * u + right * handles[1] * v
     errors = np.linalg.norm(curve - segment, axis=1)
     peak = int(errors.argmax())
-    return (a, a + handles[0] * u, b + handles[1] * v, b), first + peak, errors
+    return (a, a + handles[0] * u, b + handles[1] * v, b), first + peak, errors[peak]
 
 
 def stabilize_points(points, radius=3):
@@ -124,23 +117,18 @@ def sample_path(path):
 
 
 def fit_curve(points, tolerance=0.85, stabilize=3):
-    return fit_spans(points, tolerance, stabilize)[0]
-
-
-def fit_spans(points, tolerance, stabilize, *, landmarks=False):
     """Return connected cubic spans, keeping the two pen endpoints fixed."""
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("Tolerance must be positive")
     raw = stabilize_points(points, stabilize)
     distances = np.r_[0, np.cumsum(np.linalg.norm(np.diff(raw, axis=0), axis=1))]
-    tangents = _tangents(raw, landmarks)
+    tangents = _tangents(raw)
     ranges = [(0, len(raw) - 1)]
     curves = []
-    residuals = np.zeros(len(raw))
     while ranges:
         first, last = ranges.pop()
         span, split, error = _fit(raw, tangents, distances, first, last)
-        if error.max() > tolerance and first < split < last:
+        if error > tolerance and first < split < last:
             # Subdivide the fit, not the pen action. Both sides use the same
             # tangent at the join. Keep pathological splits away from the tips.
             inset = max(1, (last - first) // 8)
@@ -148,8 +136,7 @@ def fit_spans(points, tolerance, stabilize, *, landmarks=False):
             ranges.extend([(split, last), (first, split)])
         else:
             curves.append(span)
-            residuals[first : last + 1] = error
-    return np.array(curves), residuals
+    return np.array(curves)
 
 
 def path_data(curves):

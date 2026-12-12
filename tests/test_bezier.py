@@ -70,3 +70,25 @@ def test_piecewise_fit_preserves_tangency_and_rejects_cross_span_loops():
         fit_run([(0, 0), (30, 30), (5, 30), (35, 0)])
     with pytest.raises(ValueError, match="Loop"):
         fit_run([(0, 0), (30, 0), (5, 0)])
+
+
+def test_curvature_is_continuous_even_with_irregular_sampling_and_noise():
+    from bezier import fit_run
+
+    x = np.r_[np.arange(0, 42, 2), np.arange(42, 114, 0.5), np.arange(114, 197, 4)]
+    p = np.column_stack((x, 30 + 15 * np.sin(x / 25) + 0.15 * np.cos(2 * x)))
+    spans, errors = fit_run(p)
+    assert 1 < len(spans) < 18
+    assert errors.max() < 1
+
+    def curvature(s, t):
+        from bezier import derivative
+
+        v = derivative(s, t)
+        a = 6 * np.diff(s, n=2, axis=0)[t]
+        return (v[0] * a[1] - v[1] * a[0]) / np.linalg.norm(v) ** 3
+
+    for i in range(1, len(spans)):
+        assert curvature(spans[i - 1], 1) == pytest.approx(
+            curvature(spans[i], 0), abs=1e-8
+        )

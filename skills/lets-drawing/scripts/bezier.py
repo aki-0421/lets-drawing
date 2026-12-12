@@ -257,14 +257,19 @@ def crossings(c, d):
 
 def fit_run(points, tolerance=0.65):
     """Fit the selected run without dropping landmarks or lifting the pen."""
-    from curves import fit_spans
+    from spline import approximate
 
     p = np.asarray(points, dtype=float)
     if len(p) < 2 or np.any(np.linalg.norm(np.diff(p, axis=0), axis=1) < 0.001):
         raise ValueError("Choose distinct, ordered positions for a pen stroke")
     if np.linalg.norm(p[0] - p[-1]) < 0.001:
         raise ValueError("Use two open arcs with shared tips for a closed outline")
-    spans, errors = fit_spans(p, tolerance, stabilize=0, landmarks=True)
+    if len(p) > 2:
+        direction = np.diff(p, axis=0)
+        direction /= np.linalg.norm(direction, axis=1)[:, None]
+        if np.any((direction[1:] * direction[:-1]).sum(axis=1) < -0.97):
+            raise ValueError("Loop or reversal. Review the two sides separately")
+    spans, errors = approximate(p, tolerance)
     if has_loop(np.round(spans, 3)):
         raise ValueError("Loop or self-intersection. Review the two sides separately")
     return spans, errors
