@@ -68,3 +68,27 @@ def test_short_link_between_junctions_survives_noise_filter(tmp_path):
     alpha = Renderer(art).advance().preview().getchannel("A")
     assert alpha.getpixel((40, 29)) == 255
     assert alpha.getpixel((6, 5)) == 0
+
+
+def test_anchor_check_and_mixed_colors_locate_a_leak(tmp_path):
+    d = Drawing(50, 50)
+    line = d.layer("ink")
+    line.stroke("M5 5H45V45H5Z", "#000", 2)
+    r = Regions(d, [line])
+    with pytest.raises(ValueError, match=r"connects hair .* skin"):
+        r.parts({"hair": [(11, 11)], "skin": [(30, 30)]})
+    with pytest.raises(ValueError, match="on ink"):
+        r.parts({"face": [(5, 5)]})
+    guide = Image.new("RGB", (50, 50), "#ffe4ca")
+    ImageDraw.Draw(guide).rectangle((8, 8, 22, 40), fill="#853f55")
+    path = tmp_path / "colors.png"
+    guide.save(path)
+    notes = []
+    r.sample(path, warnings=notes)
+    assert len(notes) == 1
+    assert notes[0]["region"] == r.at(30, 30)
+    assert 8 < notes[0]["at"][0] < 22
+    line.stroke("M23 5V45", "#000", 2)
+    r = Regions(d, [line])
+    parts = r.parts({"hair": [(11, 11), (11, 30)], "skin": [(30, 30)]})
+    assert len(parts["hair"]) == 1 and parts["hair"] != parts["skin"]

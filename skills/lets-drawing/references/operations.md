@@ -39,12 +39,12 @@ glow.ellipse(290, 245, 75, 18, radial((290, 245), 75, "#ffe4bd", "#ffe4bd00"))
 node "$S/scripts/run.mjs" preview art.py -o review/full.png --max-edge 1000 --paper '#ffffff'
 node "$S/scripts/run.mjs" preview art.py -o review/check.png --gray --mirror --max-edge 600
 node "$S/scripts/run.mjs" preview art.py -o review/face.png --crop 110 140 400 300 --zoom 2
-node "$S/scripts/run.mjs" preview art.py -o review/before.png --hide '髪・反射' --hide '髪・投影'
+node "$S/scripts/run.mjs" preview art.py -o review/before.png --compare --hide '髪・反射' --hide '髪・投影'
 node "$S/scripts/run.mjs" info art.py
 node "$S/scripts/run.mjs" export art.py -o final/art
 node "$S/scripts/run.mjs" timelapse final/art.json -o final/art.mp4 --fps 30 --seconds 45 --max-edge 1920
 ```
 
 - 各コマンドは `.py` と履歴 `.json` の両方を読める。出力先は自動作成、同名ファイルは置き換わる。`export` は拡張子を付けない。PNG・PSD・JSON を同じ名前で保存する。PSD は各層のラスターデータを保持する。PSD 上の後編集は JSON には戻らない。
-- `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。プレビューの一時的な表示変更は履歴に混ざらない。
+- `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。`--compare` を足すと左に途中経過（`--until`）や効果を隠した版（`--hide`）、右に現在の絵を同じ範囲と倍率で表示する。プレビューの一時的な表示変更は履歴に混ざらない。
 - 動画は冒頭に完成1秒、末尾に完成3秒。透明部は白。秒数指定なしでは描画・表示変更・移動ごとに1フレーム。`--seconds` は本編のみの長さで、工程別の weight に応じて間引き・保持する。指定例は合計49秒。着彩が短ければ塗り工程の weight を増やす。全筆を見せる依頼では秒数指定を外す。

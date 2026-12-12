@@ -31,16 +31,20 @@ from regions import Regions
 
 r = Regions(art, [ink], close=1)
 r.map("regions.png", min_area=40)
-palette = r.sample("concept/flat.png")
+warnings = []
+palette = r.sample("concept/flat.png", warnings=warnings)
+print(warnings)
 skin = art.layer("肌", below=ink)
 # Replace coordinates with interior points on this canvas.
-face, outside = r.at(300, 320), r.at(5, 5)
-assert face and outside and face != outside
-r.fill(skin, face, "#ffe4dc")
+parts = r.parts({"顔": [(300, 320)], "髪": [(260, 170)], "背景": [(5, 5)]})
+for i in parts["顔"]:
+    r.fill(skin, i, "#ffe4dc")
 remaining = [(i, r.box(i), palette[i]) for i in r.ids
-             if i not in r.painted and i != outside and r.area(i) > 20]
+             if i not in r.painted and i not in parts["背景"] and r.area(i) > 20]
 ```
 
-- 番号0は線上。領域図で同色につながった別部品は切れ目を探してペン入れに戻る。意図的な線の抜けは非表示の境界用レイヤーを作り、補助線を引いて `Regions(art, [ink, guide])` に渡す。`close` は微小な隙間を閉じる半径。上げすぎると髪の隙間や指先が潰れる。
+- `r.parts` は同じ部位の複数の代表点を重複しない領域番号にまとめる。番号0は線上。別部位へつながった場合や点が線上の場合は座標付きで止まる。点を置き直すか、領域図で問題を見つけて線を修正してから再実行する。
+- `warnings` は一領域に異なる色がまとまって存在する候補の領域番号、座標と面積。見本と重ねて色漏れ、位置ずれ、柄を区別する。目やボタンを後から別層で描く場合などは、その部分を記録し、完成時に確認する。
+- 領域図で同色につながった別部品は切れ目を探してペン入れに戻る。意図的な線の抜けは非表示の境界用レイヤーを作り、補助線を引いて `Regions(art, [ink, guide])` に渡す。`close` は微小な隙間を閉じる半径。上げすぎると髪の隙間や指先が潰れる。
 - `r.ids` は面積順。`r.sample` は見本をキャンバス寸法に合わせ、領域内の色の中央値を返す。細い部品は線の色を拾いやすい。設定資料の色と照合し、同じ材質のベタは整理する。白目と白い服、前髪と後ろ髪のように影や重なりが異なる部位は別の下地に分ける。
 - 全面の背景はまだ描かず、検査色 `--paper '#18d4aa'` と濃色で外周を点検する。袖口、髪と頬、指の間、小物の穴の塗り漏れと、背景であるべき抜けを区別。必要なら `fill` や `erase=True` で修正する。顔の左右の目を別に見てから全体へ戻し、表情と視線を確かめる。

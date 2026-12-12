@@ -62,6 +62,27 @@ class Regions:
             raise ValueError("Seed is outside the drawing")
         return int(self.labels[int(y), int(x)])
 
+    def parts(self, seeds):
+        """Resolve interior points on each run, detecting crossed boundaries."""
+        parts = {}
+        owners = {}
+        for name, points in seeds.items():
+            parts[name] = []
+            for x, y in points:
+                region = self.at(x, y)
+                if not region:
+                    raise ValueError(f"{name} ({x}, {y}) is on ink")
+                if region in owners:
+                    other, point = owners[region]
+                    if name != other:
+                        raise ValueError(
+                            f"Region {region} connects {other} {point} to {name} ({x}, {y})"
+                        )
+                else:
+                    owners[region] = name, (x, y)
+                    parts[name].append(region)
+        return parts
+
     def fill(self, layer, i, color):
         if layer.drawing is not self.drawing or not 0 < i < len(self.stats):
             raise ValueError(f"Invalid bucket layer or region {i} (0 means ink)")
@@ -79,7 +100,7 @@ class Regions:
         )
         self.painted.add(i)
 
-    def sample(self, guide):
+    def sample(self, guide, *, warnings=None, tolerance=45, min_area=100):
         """Return one median color per region, never a source image."""
         image = np.asarray(
             Image.open(guide)
@@ -91,6 +112,26 @@ class Regions:
             x, y, r, b = self.box(i)
             pixels = image[y:b, x:r][self.labels[y:b, x:r] == i]
             rgb = np.median(pixels, axis=0).astype(np.uint8)
+            if warnings is not None and self.area(i) >= min_area * 2:
+                # Look for a coherent second color, ignoring thin ink and
+                # small registration differences between the two guides.
+                delta = np.max(np.abs(image[y:b, x:r].astype(np.int16) - rgb), axis=2)
+                outliers = ((self.labels[y:b, x:r] == i) & (delta > tolerance)).astype(
+                    np.uint8
+                )
+                distance = cv2.distanceTransform(np.pad(outliers, 1), cv2.DIST_L2, 5)
+                count, components, stats, _ = cv2.connectedComponentsWithStats(outliers)
+                for j in range(1, count):
+                    area = int(stats[j, cv2.CC_STAT_AREA])
+                    if area < min_area:
+                        continue
+                    _, depth, _, (cx, cy) = cv2.minMaxLoc(
+                        distance[1:-1, 1:-1], mask=(components == j).astype(np.uint8)
+                    )
+                    if depth >= 3:
+                        warnings.append(
+                            {"region": i, "at": (x + cx, y + cy), "area": area}
+                        )
             result[i] = "#{:02x}{:02x}{:02x}".format(*tuple(rgb))
         return result
 

@@ -27,11 +27,29 @@ def read_source(path):
 
 
 def preview(art, args):
+    if args.compare and args.until is None and not args.hide:
+        raise ValueError(
+            "Specify --until or --hide for the left side of the comparison"
+        )
     renderer = Renderer(art, hidden=args.hide).advance(args.until)
     unknown = set(args.hide) - set(renderer.layers)
     if unknown:
         raise ValueError(f"Unknown layers: {sorted(unknown)}")
-    image = renderer.preview()
+    image = transform(renderer.preview(), args)
+    if not args.compare:
+        return image
+
+    # Reuse the layer surfaces when advancing from the chosen checkpoint.
+    renderer.hidden.clear()
+    renderer.dirty = renderer.full
+    after = transform(renderer.advance().preview(), args)
+    pair = Image.new("RGBA", (2 * image.width, image.height))
+    pair.paste(image)
+    pair.paste(after, (image.width, 0))
+    return pair
+
+
+def transform(image, args):
     if args.crop:
         x, y, w, h = args.crop
         image = image.crop((x, y, x + w, y + h))
@@ -76,6 +94,11 @@ def main():
             cmd.add_argument("--hide", action="append", default=[])
             cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
             cmd.add_argument("--paper", help="temporary background color")
+            cmd.add_argument(
+                "--compare",
+                action="store_true",
+                help="show the selected preview beside the full drawing",
+            )
             cmd.add_argument("--gray", action="store_true")
             cmd.add_argument("--mirror", action="store_true")
             size = cmd.add_mutually_exclusive_group()

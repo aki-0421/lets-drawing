@@ -50,3 +50,9 @@ art.layer("red").wash("#ff0000")
         0,
         255,
     )
+    for change in (["--until", "2"], ["--hide", "red"]):
+        run("preview", "v1.0/picture.json", "-o", "pair.png", "--compare", *change)
+        with Image.open(tmp_path / "pair.png") as im:
+            assert im.size == (40, 24)
+            assert im.getpixel((2, 2)) == (255, 255, 255, 255)
+            assert im.getpixel((25, 2)) == (255, 0, 0, 255)
