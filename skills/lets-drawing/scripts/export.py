@@ -23,10 +23,23 @@ def save_psd(renderer, target):
     psd.image_resources[Resource.ICC_PROFILE] = ImageResource(
         key=Resource.ICC_PROFILE, data=SRGB
     )
+    folders = {(): psd}
+    previous = ()
     for layer in renderer.stack():
-        image = rgba(layer.image())
+        for depth in range(1, len(layer.folder) + 1):
+            key = layer.folder[:depth]
+            if key not in folders:
+                group = folders[key[:-1]].create_group(name="Group")
+                group.name = key[-1]
+                folders[key] = group
+            elif previous[:depth] != key:
+                raise ValueError(
+                    f"Layer {layer.name} splits PSD folder {'/'.join(key)}. Move the bases together."
+                )
+        previous = layer.folder
+        image = rgba(layer.surface.makeImageSnapshot())
         box = image.getbbox() or (0, 0, 1, 1)
-        pixel = psd.create_pixel_layer(
+        pixel = folders[layer.folder].create_pixel_layer(
             image.crop(box),
             name="Layer",
             left=layer.left + box[0],
@@ -37,6 +50,11 @@ def save_psd(renderer, target):
         pixel.name = layer.name
         pixel.visible = layer.visible
         pixel.clipping = layer.clip is not None
+        if layer.mask_surface is not None:
+            mask = rgba(layer.mask_surface.makeImageSnapshot()).getchannel("A")
+            pixel.create_mask(
+                mask, left=layer.left, top=layer.top
+            ).data.background_color = 255
 
     # psd-tools normally recomposites the entire file on save. Use the actual
     # Skia preview, matted on white as required by PSD's merged alpha channel.

@@ -125,3 +125,46 @@ def test_short_mp4_target_keeps_every_pen_lift_and_motion(tmp_path):
     assert ink_at(motion[4], 105, 15) and not ink_at(motion[4], 105, 45)
     assert ink_at(motion[5], 105, 45) and not ink_at(motion[5], 15, 45)
     assert ink_at(motion[-1], 15, 45)
+
+
+def test_nested_folders_and_brushed_masks_survive_psd(tmp_path):
+    art = Drawing(56, 52)
+    ink = art.layer("線", folder="人物/線画")
+    base = art.layer("前髪", folder="人物/髪", below=ink)
+    base.ellipse(26, 25, 18, 16, "#e497b7")
+    art.layer("目", folder="人物/線画")
+    shadow = art.layer("一影", clip=base)
+    shadow.fill("M10 10 H40 V42 H10Z", "#926095")
+    shadow.mask("M14 18H38", width=8)
+    shadow.mask("M22 11H29V29H22Z", reveal=True)
+    art.layer("紙", below=base, folder="背景").wash("#fff")
+    art.save(tmp_path / "a.json")
+    rendered = Renderer(Drawing.load(tmp_path / "a.json")).advance()
+    im = rendered.preview()
+    assert im.getpixel((16, 18)) == (228, 151, 183, 255)
+    assert im.getpixel((25, 18)) == (146, 96, 149, 255)
+    path = tmp_path / "masked.psd"
+    save_psd(rendered, path)
+    psd = PSDImage.open(path)
+    assert [layer.name for layer in psd] == ["背景", "人物"]
+    assert [layer.name for layer in psd[1]] == ["髪", "線画"]
+    layer = psd[1][0][1]
+    assert layer.name == "一影" and layer.clipping and layer.has_mask()
+    assert layer.topil().getpixel((6, 8)) == (146, 96, 149, 255)
+    pytest.importorskip("psd_tools.composite")
+    recomposed = psd.composite(force=True)
+    for pos in [(16, 18), (25, 18), (4, 4)]:
+        assert recomposed.getpixel(pos) == pytest.approx(im.getpixel(pos), abs=2)
+
+
+def test_mask_prefix_does_not_affect_replay():
+    art = Drawing(96, 48)
+    base = art.layer("test")
+    base.wash("#000")
+    base.mask("M4 20H90", 12, opacity=0.8)
+    r = Renderer(art).advance(2)
+    assert rgba(r.in_progress(0.5)).getpixel((18, 20))[3] < 100
+    assert r.preview().getpixel((18, 20))[3] == 255
+    assert (
+        r.advance().preview().tobytes() == Renderer(art).advance().preview().tobytes()
+    )

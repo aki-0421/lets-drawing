@@ -59,6 +59,9 @@ class RasterLayer:
     def __init__(self, event, bounds, scale):
         self.name = event["layer"]
         self.clip = event["clip"]
+        self.folder = tuple(event["folder"].split("/")) if event.get("folder") else ()
+        self.mask_surface = None
+        self.masked = None
         self.children = []
         self.bounds = bounds or (0, 0, 1, 1)
         self.left, self.top, right, bottom = self.bounds
@@ -74,8 +77,34 @@ class RasterLayer:
             if key in event:
                 setattr(self, key, event[key])
 
+    def paint_target(self, event):
+        self.masked = None
+        if not event.get("on_mask"):
+            return self.surface
+        if self.mask_surface is None:
+            self.mask_surface = skia.Surface(
+                self.surface.width(), self.surface.height()
+            )
+            canvas = self.mask_surface.getCanvas()
+            canvas.clear(skia.ColorWHITE)
+            canvas.setMatrix(self.surface.getCanvas().getTotalMatrix())
+        return self.mask_surface
+
     def image(self):
-        return self.surface.makeImageSnapshot()
+        if self.mask_surface is None:
+            return self.surface.makeImageSnapshot()
+        if self.masked is None:
+            result = skia.Surface(self.surface.width(), self.surface.height())
+            canvas = result.getCanvas()
+            canvas.drawImage(self.surface.makeImageSnapshot(), 0, 0)
+            canvas.drawImage(
+                self.mask_surface.makeImageSnapshot(),
+                0,
+                0,
+                paint=skia.Paint(BlendMode=skia.BlendMode.kDstIn),
+            )
+            self.masked = result.makeImageSnapshot()
+        return self.masked
 
     def composite(self, canvas, dirty, hidden):
         if not self.visible or self.opacity == 0 or self.name in hidden:
@@ -154,10 +183,21 @@ class Renderer:
             yield from base.children
 
     def _insert(self, layer, below):
-        if below is None:
-            self.bases.append(layer)
+        if below is not None:
+            pos = self.bases.index(self.layers[below])
         else:
-            self.bases.insert(self.bases.index(self.layers[below]), layer)
+            # Keep a folder together even if the artist returns to it later.
+            pos = len(self.bases)
+            for depth in range(len(layer.folder), 0, -1):
+                matches = [
+                    i
+                    for i, item in enumerate(self.bases)
+                    if item.folder[:depth] == layer.folder[:depth]
+                ]
+                if matches:
+                    pos = matches[-1] + 1
+                    break
+        self.bases.insert(pos, layer)
 
     def _apply(self, index, event):
         op = event["op"]
@@ -170,13 +210,14 @@ class Renderer:
             if layer.clip is None:
                 self._insert(layer, event["below"])
             else:
+                layer.folder = self.layers[layer.clip].folder
                 self.layers[layer.clip].children.append(layer)
             return
         layer = self.layers[name]
         damage = layer.bounds
         if op in ("paint", "guide"):
             path, damage = self.paths[index]
-            canvas = layer.surface.getCanvas()
+            canvas = layer.paint_target(event).getCanvas()
             if "mask" in event:
                 alpha = Image.open(BytesIO(base64.b64decode(event["mask"])))
                 mask = skia.Image.fromarray(
@@ -224,8 +265,9 @@ class Renderer:
         # Undo just this rectangle after compositing the temporary prefix.
         # Overpainting previous prefixes changes translucent ink and erasers.
         bounds = skia.IRect.MakeXYWH(x, y, right - left, bottom - top)
-        original = layer.surface.makeImageSnapshot(bounds)
-        canvas = layer.surface.getCanvas()
+        target = layer.paint_target(event)
+        original = target.makeImageSnapshot(bounds)
+        canvas = target.getCanvas()
         path = stroke_path(event, self.centers[index], progress)
         canvas.drawPath(path, brush(event))
         self.dirty = union(self.dirty, box)
@@ -236,6 +278,7 @@ class Renderer:
             original, x, y, paint=skia.Paint(BlendMode=skia.BlendMode.kSrc)
         )
         canvas.restore()
+        layer.masked = None
         self.dirty = box
         return frame
 

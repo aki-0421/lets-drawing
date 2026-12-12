@@ -90,6 +90,7 @@ def inspect_strokes(events, names, gap, radius):
             and e["layer"] in names
             and "width" in e
             and not e["erase"]
+            and not e.get("on_mask")
             and e["opacity"]
         ):
             strokes.append(Stroke(i, e["width"], sample_path(centerline(e))))

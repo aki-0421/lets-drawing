@@ -65,7 +65,7 @@ class Layer:
             raise ValueError("A layer cannot be moved below itself")
         self._record("move", below=self.drawing._base(below))
 
-    def _paint(self, geometry, color, opacity=1, blur=0, erase=False):
+    def _paint(self, geometry, color, opacity=1, blur=0, erase=False, on_mask=False):
         if blur < 0:
             raise ValueError("Blur must be non-negative")
         self._record(
@@ -75,6 +75,7 @@ class Layer:
             opacity=_opacity(opacity),
             blur=blur,
             erase=erase,
+            **({"on_mask": True} if on_mask else {}),
         )
 
     def stroke(self, path, color, width, *, pressure=None, stabilize=0, **style):
@@ -105,6 +106,13 @@ class Layer:
     def ellipse(self, cx, cy, rx, ry, color, **style):
         self._paint({"ellipse": [cx, cy, _positive(rx), _positive(ry)]}, color, **style)
 
+    def mask(self, path, width=None, *, reveal=False, **style):
+        """Conceal or reveal original pixels with a non-destructive mask."""
+        if width is None:
+            self.fill(path, "#fff", on_mask=True, erase=not reveal, **style)
+        else:
+            self.stroke(path, "#fff", width, on_mask=True, erase=not reveal, **style)
+
     def wash(self, color, **style):
         self._paint(
             {"rect": [0, 0, self.drawing.width, self.drawing.height]}, color, **style
@@ -131,10 +139,23 @@ class Drawing:
         return layer.name
 
     def layer(
-        self, name, *, clip=None, below=None, mode="normal", opacity=1, visible=True
+        self,
+        name,
+        *,
+        clip=None,
+        below=None,
+        mode="normal",
+        opacity=1,
+        visible=True,
+        folder=None,
     ):
         if not name or name in self._layers:
             raise ValueError(f"Layer names must be unique and nonempty: {name!r}")
+        if folder is not None:
+            if clip is not None:
+                raise ValueError("A clipped layer inherits its base folder")
+            if not all(part.strip() for part in folder.split("/")):
+                raise ValueError("Expected folder names separated by /")
         if clip is not None and below is not None:
             raise ValueError("A clipped layer is placed automatically above its base")
         if mode not in MODES:
@@ -143,6 +164,7 @@ class Drawing:
         layer._record(
             "layer",
             clip=self._base(clip),
+            **({"folder": folder} if folder else {}),
             below=self._base(below),
             mode=mode,
             opacity=_opacity(opacity),
