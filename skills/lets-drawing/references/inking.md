@@ -35,9 +35,9 @@ node "$S/scripts/run.mjs" suggest concept/line.png --crop 210 120 320 310 --zoom
   "anchors": {"tip": 52},
   "defaults": {"layer": "髪線", "color": "#743546", "width": 2.2},
   "strokes": [
-    {"id": "left", "points": [3, 14, 21, 35, 42, "@tip"]},
-    {"id": "right", "points": [10, 19, 29, 39, "@tip"], "pressure": [0.7, 1, 0.5]},
-    {"id": "inside", "points": ["@right.start", 18, 28, 37], "width": 1.2}
+    {"id": "left", "priority": "new", "points": [3, 14, 21, 35, 42, "@tip"]},
+    {"id": "right", "priority": "new", "points": [10, 19, 29, 39, "@tip"], "pressure": [0.7, 1, 0.5]},
+    {"id": "inside", "priority": "existing", "points": ["@right.start", 18, 28, 37], "width": 1.2}
   ]
 }
 ```
@@ -50,6 +50,20 @@ node "$S/scripts/run.mjs" batch bangs.json --crop 210 120 320 310 --zoom 4 -o in
 - 複数ページをまたぐ場合は `"f:12"`、`"g:4"` のようにページ名を付ける。または行の `page` に既定ページを指定。ストロークIDと端点名は作品内で一意で、画像で読みやすい短い英数字にする。`@id.start`、`@id.end` は以前のバッチからも参照可能。毛先や輪郭の接点は近似点を二度選ばず、同じ座標を共有する。
 - 両端を固定し、中間点全体の二乗誤差を抑える制御点を二つ求める。各行が三次ベジェ一本、履歴の一筆。小刻みな揺れを拾う場合は行の `smoothing` を既定の0.00015から0.0005程度へ上げて比較。太さは短辺の0.15〜0.25%を出発点に、重なる縁を太く、内線を細くする。筆圧は自由端だけ細く抜く。
 - 必ず `overlay.png` と `ink.png` を開き、位置と線の流れを別々に確認。`fit.json` に各線の制御点と平均二乗誤差の平方根、最大のずれ、該当点、近いのに未共有の端点がある。`anchors.png` の赤丸は指定誤差（既定2px）を超えた箇所、青は端点。`anchors.json` でも原寸座標がわかる。ずれたら点を選び直して同じ計画を再実行。自動で線を分割しない。明確な折れや前後の隠れがあるときのみ筆を離す。
+
+## 重なりを拒否し、優先する線を選んでマージする
+
+- **一筆ごとに** `priority` を書く。省略や `defaults` だけでの指定は不可。手前の輪郭や既存の輪郭を置き換える線は `"new"`、既存の輪郭を保って足す内線・飾り・しわは `"existing"`。前後を見て選ぶ。`trim` を指示する手前の筆は `new`。
+- 通常の `batch` は未解決の重なりを検出したら描画を拒否し、`conflicts.json` に筆ID・位置・残す側を出す。共有する先端やT字で局所的に出会う接続は残す。意図しない重なりは点の選び直しを優先する。明確な前後関係がある場合は後述の `trim` で隠れる区間を指定する。
+- 位置と優先方向を確認し、合成するときだけ `node "$S/scripts/run.mjs" batch bangs.json -o ink/bangs --merge` を実行する。筆幅・筆圧を考慮して重なる区間を探し、優先しない線から重なった区間だけを取り除く。`fit.json` の `merged`、下絵との重ね合わせ、線画単独を確認。
+- 部位ごとに「前髪」「横髪」などの線画層を作り、確認した単位で「髪線」などの**統合先の画素レイヤー**にまとめる。空の統合先をあらかじめ `base.json` に用意するか、一番初めの部位を統合先にする。体と服、髪と顔など後の色トレスを分けたい対象は別の層に保つ。
+- バッチ計画の最上位に `"merges":[{"from":"前髪","into":"髪線","priority":"new"}]` を指定すれば、その組だけをレイヤー結合時に判定できる。部位の中の一筆同士は行ごとの指定、レイヤー間は結合ごとの指定が効く。独立した結合コマンドも使える。
+
+```sh
+node "$S/scripts/run.mjs" merge ink/bangs/ink.json --from 横髪 --into 髪線 --priority existing -o ink/hair.json
+```
+
+`new` は `from`、`existing` は `into` の線を残す。どちらも統合先は `into`。点選択で描いた表示中の通常・不透明度100%の線画層同士を対象にし、クリッピング・着彩前に結合する。個々の筆圧や筆の濃度は保持する。次の計画では結合後のファイルを `base` とし、統合先の層名を使う。結合の直前・直後をプレビューして、意図した線が残ることを確認する。
 
 ## 外れ点とループ
 
@@ -64,8 +78,8 @@ node "$S/scripts/run.mjs" batch bangs.json --crop 210 120 320 310 --zoom 4 -o in
 {
   "owners": {"cuff": "衣装線"},
   "strokes": [
-    {"id":"arm","layer":"手肌","points":[72,64,47,32,[380,218]]},
-    {"id":"sleeve","edge":"cuff","layer":"衣装線","points":[9,14,32,28,19],
+    {"id":"arm","priority":"existing","layer":"手肌","points":[72,64,47,32,[380,218]]},
+    {"id":"sleeve","priority":"new","edge":"cuff","layer":"衣装線","points":[9,14,32,28,19],
      "trim":[{"back":"arm","hide":"end"}]}
   ]
 }
