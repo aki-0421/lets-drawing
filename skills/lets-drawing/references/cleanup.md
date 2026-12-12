@@ -34,5 +34,5 @@ node "$S/scripts/run.mjs" cleanup ink.json -o review/ink1 \
 ```
 
 - 同じ入力と引数で、確認した `duplicate`、`jitter`、`gap` の番号だけを渡す。例の2と6は置き換える。線や検査条件を変えたら再検査。重複線を削った後は隙間が変わるので、一度に直さず次の検査で判断する。
-- `clean.json` は修正後の独立した履歴。`after.png`、`after-regions.png`、`after.json` で再検査する。元のレシピに同じ修正を反映するか、着彩側を `art = Drawing.load("review/ink1/clean.json")` から始めて `art["髪線"]` などで層を取り直す。再修正は新しい出力先を指定する。
+- `clean.json` は修正後の独立した履歴。`after.png`、`after-regions.png`、`after.json` で再検査する。`changes.png` に各修正の前後を200%で並べている。接線や太さが周囲になじむか、意図した線まで消えていないかを確認する。元のレシピに同じ修正を反映するか、着彩側を `art = Drawing.load("review/ink1/clean.json")` から始めて `art["髪線"]` などで層を取り直す。再修正は新しい出力先を指定する。
 - 確定前に白地の線画を200%表示して、輪郭の波打ち、二重線、尖った突起、線の抜けを再確認する。別部位の点の衝突、線上の点、原因不明の混色は解消する。残す重複や隙間の理由と場所を `state.md` に記録する。領域番号と旧マスクを使い回さず、確定した線で塗り分け直す。

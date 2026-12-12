@@ -236,9 +236,7 @@ def _review(art, args, stem):
     }
     if stem:
         out = args.out
-        image = Image.fromarray((regions.labels != 0).astype(np.uint8) * 255).convert(
-            "RGB"
-        )
+        image = regions.ink_alpha.point(lambda a: 255 - a).convert("RGB")
         _mark(image, issues)
         image.save(out / f"{stem}.png")
         regions.map(out / f"{stem}-regions.png")
@@ -246,7 +244,29 @@ def _review(art, args, stem):
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         print(out / f"{stem}.json", dict(report["counts"]))
-    return report
+    return report, regions.ink_alpha
+
+
+def _comparison(before, after, selection, output):
+    """Show the selected corrections at 2x without annotations on the lines."""
+    columns = min(2, len(selection))
+    sheet = Image.new(
+        "L", (columns * 460, ((len(selection) + columns - 1) // columns) * 188), 235
+    )
+    labels = ImageDraw.Draw(sheet)
+    for k, issue in enumerate(selection):
+        x, y = map(round, issue["at"])
+        left, top = (k % columns) * 460, (k // columns) * 188
+        for side, (label, mask) in enumerate((("before", before), ("after", after))):
+            crop = mask.crop((x - 56, y - 40, x + 56, y + 40)).point(lambda a: 255 - a)
+            origin = left + 4 + side * 228
+            sheet.paste(
+                crop.resize((224, 160), Image.Resampling.NEAREST), (origin, top + 23)
+            )
+            labels.text(
+                (origin, top + 4), f"#{issue['id']} {issue['kind']} / {label}", fill=30
+            )
+    sheet.save(output)
 
 
 def repair(art, issues, radius):
@@ -304,6 +324,7 @@ def cleanup(art, args):
         "report-regions.png",
         "after-regions.png",
         "clean.json",
+        "changes.png",
     }
     paths = {(args.out / name).resolve() for name in artifacts}
     if any(f and f.resolve() in paths for f in (args.source, args.colors, args.seeds)):
@@ -313,7 +334,7 @@ def cleanup(art, args):
         _review(art, args, "report")
         return
     before = json.loads((args.out / "report.json").read_text(encoding="utf-8"))
-    review = _review(art, args, None)
+    review, old_ink = _review(art, args, None)
     if before["fingerprint"] != review["fingerprint"]:
         raise ValueError(
             "Stale cleanup IDs. Re-run without --fix and review the new report"
@@ -323,7 +344,8 @@ def cleanup(art, args):
         raise ValueError("Unknown cleanup ID")
     target = args.out / "clean.json"
     repair(art, selection, args.radius)
-    _review(art, args, "after")
+    _, new_ink = _review(art, args, "after")
+    _comparison(old_ink, new_ink, selection, args.out / "changes.png")
     art.save(target)
     print(target)
 

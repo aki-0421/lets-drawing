@@ -4,6 +4,7 @@ import json
 import pytest
 from cleanup import cleanup, register
 from drawing import Drawing
+from PIL import Image
 from regions import Regions
 
 
@@ -35,6 +36,12 @@ def test_close_gap_and_keep_original_and_intentional_open_lines(tmp_path):
     after = run(d, tmp_path, *args, "--fix", str(gap["id"]))
     assert "leak" not in after["counts"]
     assert (tmp_path / "inspect/after.png").exists()
+    with Image.open(tmp_path / "inspect/changes.png") as pair:
+        assert pair.size == (460, 188)
+        # Inspect the upper opening, not a label in the contact sheet.
+        x, y = map(round, gap["at"])
+        column, row = 116 + 2 * (17 - x), 103 + 2 * (20 - y)
+        assert pair.getpixel((column, row)) > pair.getpixel((column + 228, row))
     assert (tmp_path / "inspect/report-regions.png").exists()
     clean = Drawing.load(tmp_path / "inspect/clean.json")
     assert len(clean.events) == len(d.events) + 1

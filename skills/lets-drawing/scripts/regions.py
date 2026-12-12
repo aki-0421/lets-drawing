@@ -21,6 +21,7 @@ class Regions:
             x, y, r, b = layer.bounds
             ink = np.asarray(rgba(layer.image()).getchannel("A"))
             np.maximum(barrier[y:b, x:r], ink, out=barrier[y:b, x:r])
+        self.ink_alpha = Image.fromarray(barrier)
         barrier = (barrier >= threshold).astype(np.uint8)
         if close:
             kernel = cv2.getStructuringElement(
