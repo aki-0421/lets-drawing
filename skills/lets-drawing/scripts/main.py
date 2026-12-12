@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import cleanup
 from drawing import Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
@@ -112,8 +113,11 @@ def main():
                 type=float,
                 help="target seconds excluding intro and hold, extended to show every stroke",
             )
+    cleanup.register(sub)
     args = parser.parse_args()
     art = read_source(args.source)
+    if args.command == "cleanup":
+        return cleanup.cleanup(art, args)
     if args.command == "info":
         print(
             json.dumps(
