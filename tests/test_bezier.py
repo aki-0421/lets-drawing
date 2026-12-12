@@ -53,3 +53,20 @@ def test_rejects_self_crossing_and_collinear_reversal():
     )
     with pytest.raises(ValueError, match="Loop"):
         reviewed_fit(evaluate(looping, np.linspace(0, 1, 24)), outlier=0)
+
+
+def test_piecewise_fit_preserves_tangency_and_rejects_cross_span_loops():
+    from bezier import fit_run
+
+    x = np.arange(0, 160, 3)
+    spans, _ = fit_run(np.column_stack([x, 14 * np.sin(x / 20)]))
+    assert len(spans) > 1
+    assert np.array_equal(spans[1:, 0], spans[:-1, -1])
+    a = spans[:-1, -1] - spans[:-1, -2]
+    b = spans[1:, 1] - spans[1:, 0]
+    assert np.allclose(a[:, 0] * b[:, 1], a[:, 1] * b[:, 0])
+    assert np.all((a * b).sum(axis=1) > 0)
+    with pytest.raises(ValueError, match="Loop"):
+        fit_run([(0, 0), (30, 30), (5, 30), (35, 0)])
+    with pytest.raises(ValueError, match="Loop"):
+        fit_run([(0, 0), (30, 0), (5, 0)])

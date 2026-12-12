@@ -60,3 +60,115 @@ def test_crossing_arms_continue_and_tight_tip_turns_are_separate():
     assert len(paths) == 4
     assert any(np.ptp(p[:, 1]) < 1 for p in paths)
     assert any(np.ptp(p[:, 0]) < 1 for p in paths)
+
+
+def reviewed(tmp_path, alpha):
+    import json
+
+    from points import read_rough
+
+    file = tmp_path / "rough.png"
+    Image.fromarray(255 - alpha).save(file)
+    gray, data, source = read_rough(file, 205)
+    coords, lines = candidates(data, (0, 0, *gray.size))
+    page = {"source": source, "size": gray.size, "points": coords, "lines": lines}
+    (tmp_path / "page.json").write_text(json.dumps(page))
+    return {
+        "stage": "ink",
+        "pages": {"p": "page.json"},
+        "rough": "rough.png",
+        "finish": True,
+        "defaults": {"width": 2, "layer": "ink"},
+        "strokes": [{"id": name, "line": name, "priority": "new"} for name in lines],
+    }, page
+
+
+def test_lens_is_two_pen_actions_two_timeline_steps_and_one_fill(tmp_path):
+    import pytest
+    from batch import draw_plan
+    from export import timeline
+    from render import Renderer
+
+    plan, page = reviewed(tmp_path, lens())
+    plan["strokes"][1]["reverse"] = True
+    art, report = draw_plan(plan, tmp_path)
+    pens = [e for e in art.events if "pen_id" in e]
+    assert [e["rough_line"] for e in pens] == ["L1", "L2"]
+    assert all(e["path"].count("M") == 1 and e["path"].count("C") >= 2 for e in pens)
+    assert all(f["max"] <= 0.65 and not f["excluded"] for f in report["fits"])
+    assert not report["merged"]
+    assert art.anchors["L1.start"] == art.anchors["L2.start"]
+    frames = [i for i in timeline(art.events) if "pen_id" in art.events[i - 1]]
+    assert len(frames) == 2
+    pen = Renderer(art, hidden=["清書用下絵"])
+
+    def rows():
+        return np.flatnonzero(np.array(pen.preview())[:, 80, 3])
+
+    pen.advance(frames[0])
+    first = rows()
+    assert np.ptp(first) < 5
+    pen.advance()
+    assert np.ptp(rows()) >= 48 and 45 not in rows()
+    flat = art.layer("flat", below=art["ink"])
+    flat.fill_contour(["L1", "L2"], "#aa1122")
+    assert Renderer(art).advance().preview().getpixel((80, 45)) == (170, 17, 34, 255)
+    ids = page["lines"]["L1"]["points"]
+    plan["strokes"] = [{"id": "bad", "points": [ids[0], ids[-1]], "priority": "new"}]
+    with pytest.raises(ValueError, match="skip a bend.*L1.*L2"):
+        draw_plan(plan, tmp_path)
+
+
+def test_close_edges_survive_merge_but_same_run_is_still_a_conflict(tmp_path):
+    import pytest
+    from batch import draw_plan
+    from merge import Conflict
+
+    alpha = np.zeros((30, 160), np.uint8)
+    alpha[[10, 13], 10:-10] = 255
+    plan, _ = reviewed(tmp_path, alpha)
+    plan["defaults"]["width"] = 4
+    plan["strokes"][1].update(layer="part", reverse=True)
+    plan["merges"] = [{"from": "part", "into": "ink", "priority": "existing"}]
+    art, report = draw_plan(plan, tmp_path)
+    assert not report["merged"] and not any(e.get("trims") for e in art.events)
+    plan["strokes"].append(dict(plan["strokes"][0], id="repeat"))
+    with pytest.raises(Conflict):
+        draw_plan(plan, tmp_path)
+
+
+def test_edit_later_span_preserves_initial_curve_and_pressure(tmp_path):
+    import pytest
+    from batch import draw_plan
+    from cleanup import repair
+    from overlap import _controls
+
+    alpha = np.zeros((100, 180), np.uint8)
+    x = np.arange(8, 170)
+    alpha[np.rint(46 + 14 * np.sin(x / 25)).astype(int), x] = 255
+    plan, _ = reviewed(tmp_path, alpha)
+    art, _ = draw_plan(plan, tmp_path)
+    i = next(i for i, e in enumerate(art.events) if "pen_id" in e)
+    c = _controls(art.events[i])
+    assert len(c) > 1
+    to = c[-1, -1] + [1, 0]
+    repair(
+        art,
+        [{"kind": "gap", "stroke": i, "at": c[-1, -1].tolist(), "to": to.tolist()}],
+        3,
+    )
+    assert np.allclose(_controls(art.events[i])[0], c[0])
+    assert np.allclose(_controls(art.events[i])[-1, -1], to)
+    plan["strokes"].append(
+        {
+            "id": "clip",
+            "points": [[140, 1], [140, 99]],
+            "priority": "new",
+            "trim": [{"back": "L1", "hide": "end"}],
+        }
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    piece = next(e["trims"][0]["pieces"][0] for e in art.events if "trims" in e)
+    assert piece["path"].count("C") >= 2
+    assert _controls(piece)[-1, -1, 0] == pytest.approx(140, abs=0.001)
+    assert piece["pressure"][-1] > plan["defaults"].get("pressure", [0.55])[-1]

@@ -362,15 +362,11 @@ class Renderer:
             None,
         )
         if self_cut:
-            from bezier import evaluate
+            from bezier import samples
             from overlap import _controls, _pieces
 
             curve = _controls(event)
-            ts = np.linspace(0, 1, 257)
-            lengths = np.r_[
-                0,
-                np.cumsum(np.linalg.norm(np.diff(evaluate(curve, ts), axis=0), axis=1)),
-            ]
+            ts, _, lengths = samples(curve)
             end = np.interp(progress * lengths[-1], lengths, ts)
             visible = [(a, min(b, end)) for a, b in self_cut["visible"] if a < end]
             path = skia.Path()

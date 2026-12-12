@@ -67,7 +67,8 @@ def test_point_review_and_cross_batch_anchors(tmp_path, monkeypatch):
     path = tmp_path / "front/ink.json"
     ink = Drawing.load(path)
     assert [e["op"] for e in ink.events].count("paint") == 1
-    assert ink.events[-1]["path"].count("C") == 1
+    assert ink.events[-1]["path"].count("M") == 1
+    assert ink.events[-1]["path"].count("C") > 1
     assert ink.anchors["tip"] == ink.anchors["a.end"]
     plan.update(
         base="front/ink.json",

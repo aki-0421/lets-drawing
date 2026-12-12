@@ -1,28 +1,27 @@
 """Resolve model-selected foreground occlusions without erasing nearby strokes."""
 
 import numpy as np
-from bezier import crossings, evaluate, subcurve
+from bezier import crossings, evaluate, samples, subcurve
 from brush import centerline
 from curves import path_data
 
 
 def _controls(event):
-    return np.asarray([tuple(p) for p in centerline(event).getPoints(4)], dtype=float)
+    path = centerline(event)
+    points = np.array([tuple(p) for p in path.getPoints(path.countPoints())])
+    return points[np.arange(0, len(points) - 1, 3)[:, None] + np.arange(4)]
 
 
 def _pieces(curve, pressure, visible):
     # Parameter t is not proportional to length. Preserve the original
     # pressure position instead of restarting the taper at each cut.
-    ts = np.linspace(0, 1, 257)
-    lengths = np.r_[
-        0, np.cumsum(np.linalg.norm(np.diff(evaluate(curve, ts), axis=0), axis=1))
-    ]
+    ts, _, lengths = samples(curve)
     lengths /= lengths[-1]
     for a, b in visible:
         if b - a < 1e-6:
             continue
         c = subcurve(curve, a, b)
-        if np.linalg.norm(c[-1] - c[0]) < 0.01:
+        if np.linalg.norm(c[-1, -1] - c[0, 0]) < 0.01:
             continue
         profile = None
         if pressure is not None:
@@ -34,7 +33,7 @@ def _pieces(curve, pressure, visible):
                 .round(5)
                 .tolist()
             )
-        yield {"path": path_data(c[None]), "pressure": profile}
+        yield {"path": path_data(c), "pressure": profile}
 
 
 def trim(art, front, spec, near=None):
@@ -140,18 +139,18 @@ def boundary(events, sides):
     if len(curves) < 2:
         raise ValueError("Use at least two open strokes to enclose a fill")
     # Either end can start the walk. Never silently close a gap with a chord.
-    for first in [curves[0], curves[0][::-1]]:
+    for first in [curves[0], curves[0][::-1, ::-1]]:
         chain = [first]
         for c in curves[1:]:
-            if np.linalg.norm(chain[-1][-1] - c[0]) < 0.003:
+            if np.linalg.norm(chain[-1][-1, -1] - c[0, 0]) < 0.003:
                 chain.append(c)
-            elif np.linalg.norm(chain[-1][-1] - c[-1]) < 0.003:
-                chain.append(c[::-1])
+            elif np.linalg.norm(chain[-1][-1, -1] - c[-1, -1]) < 0.003:
+                chain.append(c[::-1, ::-1])
             else:
                 break
         if (
             len(chain) == len(curves)
-            and np.linalg.norm(chain[-1][-1] - first[0]) < 0.003
+            and np.linalg.norm(chain[-1][-1, -1] - first[0, 0]) < 0.003
         ):
-            return path_data(np.asarray(chain)) + "Z"
+            return path_data(np.concatenate(chain)) + "Z"
     raise ValueError("The visible boundaries do not meet. Review anchors and order")

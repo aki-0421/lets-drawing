@@ -1,13 +1,30 @@
-"""Fit a single cubic to an artist's ordered samples, with fixed endpoints."""
+"""Fit and edit open pen paths made of tangent-connected cubic spans."""
 
 import numpy as np
 
 
 def evaluate(c, t):
-    """Evaluate a cubic Bezier at several parameter values."""
-    t = np.asarray(t)[:, None]
+    """A path gives every span an equal portion of the parameter range."""
+    t = np.asarray(t)
+    if c.ndim == 3:
+        u = t * len(c)
+        i = np.clip(np.floor(u).astype(int), 0, len(c) - 1)
+        c, t = c[i].transpose(1, 0, 2), u - i
+    t = t[:, None]
     s = 1 - t
     return s**3 * c[0] + 3 * t * s**2 * c[1] + 3 * t**2 * s * c[2] + t**3 * c[3]
+
+
+def samples(spans, spacing=0.45):
+    """Limit distance per sample even when adjacent spans differ in length."""
+    speed = 3 * np.linalg.norm(np.diff(spans, axis=1), axis=2).max(axis=1)
+    counts = np.maximum(8, np.ceil(speed / spacing).astype(int))
+    ts = np.concatenate(
+        [(i + np.arange(n) / n) / len(spans) for i, n in enumerate(counts)] + [[1.0]]
+    )
+    xy = evaluate(spans, ts)
+    arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    return ts, xy, arc
 
 
 def _fit(points, t, smoothing):
@@ -77,6 +94,11 @@ def nearest_on_curve(curve, point):
     """Project onto a cubic by finding the extrema of squared distance."""
     from numpy.polynomial import Polynomial
 
+    if curve.ndim == 3:
+        return min(
+            (nearest_on_curve(c, point) for c in curve),
+            key=lambda xy: np.linalg.norm(xy - point),
+        )
     p, q, r, s = curve
     coeff = np.array(
         [p - point, 3 * (q - p), 3 * (p - 2 * q + r), s - 3 * r + 3 * q - p]
@@ -92,6 +114,23 @@ def nearest_on_curve(curve, point):
 
 def has_loop(curve):
     """Analytically test for P(t) = P(u), with distinct t,u in [0,1]."""
+    if curve.ndim == 3:
+        if any(has_loop(c) for c in curve):
+            return True
+        for i, c in enumerate(curve):
+            for j in range(i + 1, len(curve)):
+                d = curve[j]
+                if j == i + 1:
+                    # Most consecutive spans lie on opposite sides of the
+                    # normal through the knot and only share that endpoint.
+                    tangent = d[1] - d[0]
+                    if np.all((c[:-1] - d[0]) @ tangent < 0) and np.all(
+                        (d[1:] - d[0]) @ tangent > 0
+                    ):
+                        continue
+                if any(j != i + 1 or t < 1 - 1e-5 for t in crossings(c, d)):
+                    return True
+        return False
     p, q, r, s = np.asarray(curve, dtype=float)
     if np.linalg.norm(p - s) < 0.001:
         return True
@@ -157,6 +196,15 @@ def derivative(c, t):
 
 def subcurve(c, left, right):
     """Exact restriction to a parameter interval, retaining both tangents."""
+    if c.ndim == 3:
+        a, b = left * len(c), right * len(c)
+        return np.asarray(
+            [
+                subcurve(span, max(0, a - i), min(1, b - i))
+                for i, span in enumerate(c)
+                if min(i + 1, b) - max(i, a) > 1e-9
+            ]
+        )
     p, q = evaluate(c, np.array([left, right]))
     scale = (right - left) / 3
     return np.array(
@@ -166,6 +214,17 @@ def subcurve(c, left, right):
 
 def crossings(c, d):
     """Find crossing parameters on c, then refine the two curves jointly."""
+    if c.ndim == 3 or d.ndim == 3:
+        c, d = c.reshape(-1, 4, 2), d.reshape(-1, 4, 2)
+        hits = sorted(
+            (i + t) / len(c)
+            for i, a in enumerate(c)
+            for b in d
+            for t in crossings(a, b)
+        )
+        return [v for i, v in enumerate(hits) if not i or v - hits[i - 1] > 1e-6]
+    if np.any(c.max(axis=0) < d.min(axis=0)) or np.any(d.max(axis=0) < c.min(axis=0)):
+        return []
     grid = np.linspace(0, 1, 129)
     a, b = evaluate(c, grid), evaluate(d, grid)
     low, high = np.minimum(a[1:], a[:-1]), np.maximum(a[1:], a[:-1])
@@ -194,3 +253,18 @@ def crossings(c, d):
             if not (-0.1 <= t <= 1.1 and -0.1 <= u <= 1.1):
                 break
     return sorted(result)
+
+
+def fit_run(points, tolerance=0.65):
+    """Fit the selected run without dropping landmarks or lifting the pen."""
+    from curves import fit_spans
+
+    p = np.asarray(points, dtype=float)
+    if len(p) < 2 or np.any(np.linalg.norm(np.diff(p, axis=0), axis=1) < 0.001):
+        raise ValueError("Choose distinct, ordered positions for a pen stroke")
+    if np.linalg.norm(p[0] - p[-1]) < 0.001:
+        raise ValueError("Use two open arcs with shared tips for a closed outline")
+    spans, errors = fit_spans(p, tolerance, stabilize=0, landmarks=True)
+    if has_loop(np.round(spans, 3)):
+        raise ValueError("Loop or self-intersection. Review the two sides separately")
+    return spans, errors

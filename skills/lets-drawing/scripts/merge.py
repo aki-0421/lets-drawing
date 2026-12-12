@@ -5,7 +5,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bezier import evaluate
+from bezier import samples
 from drawing import Drawing
 from overlap import _controls, remove_interval
 
@@ -32,12 +32,7 @@ def layer_names(events):
 def _samples(mark, visible):
     c = _controls(mark)
     width = mark["width"]
-    # Bound travel per sample using the maximum speed of the cubic.
-    speed = 3 * np.max(np.linalg.norm(np.diff(c, axis=0), axis=1))
-    steps = max(8, int(np.ceil(speed / 0.45)))
-    ts = np.linspace(0, 1, steps + 1)
-    xy = evaluate(c, ts)
-    arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+    ts, xy, arc = samples(c)
     profile = mark.get("pressure") or [1, 1]
     radii = (
         width * 0.5 * np.interp(arc / arc[-1], np.linspace(0, 1, len(profile)), profile)
@@ -50,7 +45,7 @@ def _samples(mark, visible):
         yield ts[i:j], xy[i:j].astype(np.float32), radii[i:j], arc[i:j]
 
 
-def _conflicts(loser, winner):
+def _conflicts(loser, winner, independent=False):
     """Yield colliding intervals; allow an open end to meet a tip or T."""
     t, p, r, length = loser
     _, q, s, along = winner
@@ -62,13 +57,16 @@ def _conflicts(loser, winner):
     distance, index = cv2.batchDistance(p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1)
     index = index[:, 0]
     distance = distance[:, 0]
-    # Measure the common footprint, not just intersections of centerlines.
-    contact = distance < np.maximum(0.2, r + s[index])
+    # Separate rough runs often meet at a shallow angle. Only sustained
+    # centerline overdraw is a conflict there, never the touching cap alone.
+    contact = distance < (0.3 if independent else np.maximum(0.2, r + s[index]))
     changes = np.flatnonzero(np.diff(np.r_[False, contact, False]))
     for start, end in changes.reshape(-1, 2):
         last = end - 1
         coverage = length[last] - length[start]
         travel = np.ptp(along[index[start:end]])
+        if independent and (min(coverage, travel) < 1.5 or travel < 0.8 * coverage):
+            continue
         at_end = (
             start == 0
             or end == len(t)
@@ -112,6 +110,7 @@ class InkMerge:
     def __init__(self, art):
         self.art = art
         self.samples = {}
+        self.bounds = {}
         self.marks = {}
         self.intervals = {}
         self.names = layer_names(art.events)
@@ -124,6 +123,17 @@ class InkMerge:
         for change in event.get("trims", []):
             self.intervals[change["back"]] = change["visible"]
             self.samples.pop(change["back"], None)
+
+    def _bounds(self, mark):
+        key = mark["pen_id"]
+        if key not in self.bounds:
+            spans = _controls(mark).reshape(-1, 2)
+            pad = mark["width"] * 0.5 + 0.2
+            self.bounds[key] = (
+                *map(float, spans.min(axis=0) - pad),
+                *map(float, spans.max(axis=0) + pad),
+            )
+        return self.bounds[key]
 
     def _visible(self, mark):
         key = mark["pen_id"]
@@ -141,10 +151,19 @@ class InkMerge:
         )
         for loser in losers:
             key = loser["pen_id"]
+            x, y, r, b = self._bounds(loser)
             for winner in winners:
+                x0, y0, x1, y1 = self._bounds(winner)
+                if r < x0 or b < y0 or x > x1 or y > y1:
+                    continue
+                independent = (
+                    "rough_line" in loser
+                    and "rough_line" in winner
+                    and loser["rough_line"] != winner["rough_line"]
+                )
                 for p in self._visible(loser):
                     for q in self._visible(winner):
-                        for a, b, at in _conflicts(p, q):
+                        for a, b, at in _conflicts(p, q, independent):
                             old, new = (
                                 (key, winner["pen_id"])
                                 if priority == "new"

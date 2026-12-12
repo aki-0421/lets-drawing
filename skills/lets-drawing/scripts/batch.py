@@ -1,4 +1,4 @@
-"""Turn the reviewed landmark selections into one cubic per pen action."""
+"""Turn each reviewed, ordered sequence into one continuous pen action."""
 
 import base64
 import json
@@ -7,19 +7,24 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bezier import nearest_on_curve, reviewed_fit
-from brush import centerline
+from bezier import fit_run, nearest_on_curve, reviewed_fit
 from curves import path_data
 from drawing import Drawing
 from merge import PRIORITIES, Conflict, InkMerge, layer_names
-from overlap import trim
+from overlap import _controls, trim
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
 
 
-def _start(art, alpha, digest):
+def _start(art, alpha, digest, threshold):
     if art.rough_id is not None:
+        if any(
+            e.get("threshold", threshold) != threshold
+            for e in art.events
+            if e["op"] == "guide"
+        ):
+            raise ValueError("Keep the same rough threshold across batches")
         return
     if any(e["op"] == "guide" for e in art.events):
         raise ValueError("Use a blank document or a previous point batch as the base")
@@ -36,6 +41,7 @@ def _start(art, alpha, digest):
     # This mask belongs only to the hidden reference layer, never to ink.
     guide._record(
         "guide",
+        threshold=threshold,
         rect=[0, 0, art.width, art.height],
         mask=base64.b64encode(png).decode("ascii"),
         color="#46536e",
@@ -67,14 +73,54 @@ def _contact(art, ref, pages, page):
     mark = next((e for e in art.events if e.get("pen_id") == ref["on"]), None)
     if not mark:
         raise ValueError(f"Draw the foreground stroke {ref['on']} first")
-    points = centerline(mark).getPoints(4)
-    curve = np.array([tuple(p) for p in points])
+    curve = _controls(mark)
     near = np.array(_resolve(ref["near"], pages, art.anchors, page))
     xy = nearest_on_curve(curve, near)
     if np.linalg.norm(xy - near) > ref.get("max_distance", 12):
         raise ValueError(f"Selected contact is too far from {ref['on']}")
     current = layer_names(art.events).get(mark["layer"], mark["layer"])
     return np.round(xy, 3).tolist(), current
+
+
+def _selection(item, page):
+    if "line" in item:
+        if "points" in item or not page:
+            raise ValueError(
+                "Select a page and either a line or an ordered points list"
+            )
+        name = item["line"]
+        row = page.get("lines", {}).get(name)
+        if not row or row["partial"]:
+            raise ValueError(f"Choose complete line {name} from a full page")
+        ids = row["points"]
+        return ids[::-1] if item.get("reverse") else ids
+    return item["points"]
+
+
+def _check_chord(points, pages):
+    # Two shared tips cannot identify which side of a lock the artist meant.
+    # This also catches manual coordinates and @anchors copied from the page.
+    if len(points) != 2:
+        return
+    a, b = points
+    hits = set()
+    for page in pages.values():
+        coords = page["points"]
+        for key, row in page.get("lines", {}).items():
+            ids = row["points"]
+            ends = [i for i, k in enumerate(ids) if coords[str(k)] in (a, b)]
+            if len(ends) == 2 and ends[1] > ends[0] + 1:
+                u = np.subtract(b, a)
+                delta = (
+                    np.asarray([coords[str(k)] for k in ids[ends[0] : ends[1] + 1]]) - a
+                )
+                t = np.clip(delta @ u / max(u @ u, 1e-9), 0, 1)
+                if np.linalg.norm(delta - t[:, None] * u, axis=1).max() > 0.55:
+                    hits.add(key)
+    if hits:
+        raise ValueError(
+            f"Two endpoints skip a bend. Review separate lines {sorted(hits)}"
+        )
 
 
 def _stroke(art, item, pages, default_page):
@@ -87,7 +133,7 @@ def _stroke(art, item, pages, default_page):
     ):
         raise ValueError(f"Each stroke needs a unique id: {name!r}")
     page = item.get("page", default_page)
-    refs = item["points"]
+    refs = _selection(item, pages.get(page))
     points = []
     contacts = []
     for i, ref in enumerate(refs):
@@ -100,9 +146,21 @@ def _stroke(art, item, pages, default_page):
         else:
             points.append(_resolve(ref, pages, art.anchors, page))
     try:
-        curve, errors, rejected = reviewed_fit(
-            points, item.get("smoothing", 0.00015), item.get("outlier", 4)
-        )
+        if "line" in item:
+            spans, errors = fit_run(points, item.get("fit_error", 0.65))
+            rejected = None
+        else:
+            _check_chord(points, pages)
+            if "fit_error" in item:
+                spans, errors = fit_run(points, item["fit_error"])
+                rejected = None
+            else:
+                curve, errors, rejected = reviewed_fit(
+                    points, item.get("smoothing", 0.00015), item.get("outlier", 4)
+                )
+                spans = curve[None]
+                if rejected is None and errors.max() > 1:
+                    spans, errors = fit_run(points)
     except ValueError as exc:
         raise ValueError(f"Stroke {name}: {exc}") from exc
     layer_name = item["layer"]
@@ -122,7 +180,7 @@ def _stroke(art, item, pages, default_page):
             if isinstance(refs[j], dict) or str(refs[j]).startswith("@"):
                 pressure[j] = max(pressure[j], min(1, 1.3 / width))
     ink.stroke(
-        path_data(curve[None]),
+        path_data(spans),
         item.get("color", "#553044"),
         width,
         pressure=pressure,
@@ -130,6 +188,8 @@ def _stroke(art, item, pages, default_page):
     )
     art.events[-1]["pen_id"] = name
     art.events[-1]["priority"] = item["priority"]
+    if "line" in item:
+        art.events[-1]["rough_line"] = item["line"]
     if contacts:
         art.events[-1]["contacts"] = contacts
     if "edge" in item:
@@ -156,6 +216,8 @@ def _stroke(art, item, pages, default_page):
     return {
         "id": name,
         "count": len(points),
+        "line": item.get("line"),
+        "spans": len(spans),
         "contacts": contacts,
         "trims": cuts,
         "excluded": excluded,
@@ -165,24 +227,28 @@ def _stroke(art, item, pages, default_page):
         "max": round(float(errors[peak]), 3),
         "at": points[peak],
         "candidate": refs[peak],
-        "controls": np.round(curve, 3).tolist(),
+        "controls": np.round(spans[0] if len(spans) == 1 else spans, 3).tolist(),
     }
 
 
 def draw_plan(plan, root, allow_merge=False):
-    gray, alpha, digest = read_rough(root / plan["rough"], plan.get("threshold", 205))
-    art = Drawing.load(root / plan["base"]) if plan.get("base") else Drawing(*gray.size)
-    check_source(art, digest, gray.size)
-    pages = {}
-    for name, path in plan["pages"].items():
-        page = json.loads((root / path).read_text(encoding="utf-8"))
-        if page["source"] != digest or tuple(page["size"]) != gray.size:
-            raise ValueError(f"Page {name} was generated from a different rough")
-        pages[name] = page
+    pages = {
+        name: json.loads((root / path).read_text(encoding="utf-8"))
+        for name, path in plan["pages"].items()
+    }
     if not pages or not plan.get("strokes"):
         raise ValueError("Review the point pages and supply a nonempty strokes list")
+    threshold = plan.get("threshold", next(iter(pages.values())).get("threshold", 205))
+    gray, alpha, digest = read_rough(root / plan["rough"], threshold)
+    art = Drawing.load(root / plan["base"]) if plan.get("base") else Drawing(*gray.size)
+    check_source(art, digest, gray.size)
+    for name, page in pages.items():
+        if page["source"] != digest or tuple(page["size"]) != gray.size:
+            raise ValueError(f"Page {name} was generated from a different rough")
+        if page.get("threshold", threshold) != threshold:
+            raise ValueError("Use the same threshold for the page and the plan")
     default = next(iter(pages)) if len(pages) == 1 else None
-    _start(art, alpha, digest)
+    _start(art, alpha, digest, threshold)
     old = set(art.anchors)
     for key, ref in plan.get("anchors", {}).items():
         if key in art.anchors:
@@ -346,7 +412,9 @@ def batch(args):
 
 
 def register(sub):
-    cmd = sub.add_parser("batch", help="fit one cubic per artist-selected sequence")
+    cmd = sub.add_parser(
+        "batch", help="fit one pen stroke per reviewed line or landmark sequence"
+    )
     cmd.add_argument("plan", type=Path)
     cmd.add_argument(
         "--merge",

@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from bezier import has_loop, reviewed_fit
+from bezier import fit_run, has_loop
 from brush import centerline
 from curves import path_data, sample_path, smooth_path, stabilize_points
 from merge import layer_names
+from overlap import _controls
 from PIL import Image, ImageDraw
 from regions import Regions
 
@@ -280,8 +281,8 @@ def _comparison(before, after, selection, output):
 
 def _join_cubic(art, mark, issue):
     # Shift the adjoining handle with the endpoint to preserve its tangent.
-    curve = np.array([tuple(p) for p in centerline(mark).getPoints(4)])
-    first = math.dist(curve[0], issue["at"]) < math.dist(curve[3], issue["at"])
+    curve = _controls(mark)
+    first = math.dist(curve[0, 0], issue["at"]) < math.dist(curve[-1, -1], issue["at"])
     end = 0 if first else -1
     key = mark["pen_id"] + (".start" if first else ".end")
     xy = art.anchors[key]
@@ -289,13 +290,13 @@ def _join_cubic(art, mark, issue):
         raise ValueError(f"Shared endpoint {key}: update its anchor in the plan")
     target = np.round(issue["to"], 3)
     if first:
-        curve[:2] += target - curve[0]
+        curve[0, :2] += target - curve[0, 0]
     else:
-        curve[2:] += target - curve[3]
+        curve[-1, 2:] += target - curve[-1, -1]
     if has_loop(np.round(curve, 3)):
         raise ValueError(f"Moving {key} would create a loop. Reselect the points")
     art.anchors[key] = target.tolist()
-    mark["path"] = path_data(curve[None])
+    mark["path"] = path_data(curve)
     if mark.get("pressure"):
         mark["pressure"] = list(mark["pressure"])
         mark["pressure"][end] = max(
@@ -339,8 +340,8 @@ def repair(art, issues, radius):
         if kind == "jitter":
             points = sample_path(centerline(e))
             if "pen_id" in e:
-                curve, _, _ = reviewed_fit(stabilize_points(points, radius), outlier=0)
-                e["path"] = path_data(curve[None])
+                spans, _ = fit_run(stabilize_points(points, radius))
+                e["path"] = path_data(spans)
             else:
                 e["path"] = smooth_path(points, stabilize=radius)
         elif kind == "gap":
