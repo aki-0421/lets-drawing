@@ -1,4 +1,4 @@
-"""Propose individual, editable pen strokes along a clean monochrome rough."""
+"""Legacy recipe support. New ink uses reviewed point pages and batches."""
 
 from dataclasses import dataclass, replace
 from itertools import combinations

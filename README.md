@@ -16,7 +16,9 @@ Node.js 18 以上、初回のネット接続、アーカイブ展開用の tar �
 
 ## 清書と彩色
 
-清書用ラフを整理し、不透明度30%で表示した上に一筆ずつ描きます。手ぶれ補正の半径を調整し、線画確定前に [cleanup コマンド](skills/lets-drawing/references/cleanup.md)で二重線、揺れ、隙間、塗り分けの衝突を確認できます。番号を選んで修正した結果は別の履歴に保存されます。
+清書用ラフを不透明度30%で表示します。[部位別の点選択](skills/lets-drawing/references/inking.md)では `suggest` で拡大したラフ上に候補点を示し、モデルが一筆分の点を選んで `batch` に渡します。各筆を滑らかな三次ベジェ1本に近似し、毛先は同じ端点へ、袖の奥の腕は袖口の線まで描きます。
+
+線画確定前に [cleanup コマンド](skills/lets-drawing/references/cleanup.md)で二重線、揺れ、隙間、塗り分けの衝突を確認できます。番号を選んで修正した結果は別の履歴に保存されます。
 
 [手描きのアニメ塗り](skills/lets-drawing/references/painting.md)を標準にし、影、艶、色トレスを部位ごとに編集できる形で残します。[線画の検査とレイヤー設計](docs/illustration/layers-and-cleanup.md)に編集単位と合成方法をまとめています。
 
