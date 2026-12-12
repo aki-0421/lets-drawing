@@ -5,9 +5,15 @@
 - ドキュメント、GitHub の PR タイトル/本文は日本語を既定にしてください。
 - コード内コメントは英語にしてください。
 
+## スキルの配置
+
+- 配布用のスキルは `skills/` に、開発専用のスキルは `dev-skills/` に置いてください。
+- 開発専用のスキルには `metadata.internal: true` を設定してください。
+- `.agents/skills/` と `.claude/skills/` に各スキルへの相対シンボリックリンクを置いてください。
+
 ## ドキュメント管理
 
-- 毎回の作業開始時に、[agent-docs](skills/agent-docs/SKILL.md) を読み、使用してください。
+- 毎回の作業開始時に、[agent-docs](dev-skills/agent-docs/SKILL.md) を読み、使用してください。
 - ドキュメントの探索・読み取り・作成・更新・検証は `agent-docs` に従ってください。
 - `agent-docs` が定めるルールや手順を、`docs/` や他のスキルに重複して定義しないでください。
 - `docs/` は適切な階層構造を作成して管理する。

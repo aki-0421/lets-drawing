@@ -1,6 +1,8 @@
 ---
 name: agent-docs
 description: Use the repository-bundled agent-docs CLI when reading, writing, updating, auditing, or planning AI-agent-oriented repository documentation, especially managed Markdown.
+metadata:
+  internal: true
 ---
 
 # agent-docs
@@ -19,7 +21,7 @@ Trigger broadly for tasks that involve:
 Run every `agent-docs` operation through the repository script from the repository root:
 
 ```bash
-AGENT_DOCS="$PWD/skills/agent-docs/scripts/agent-docs"
+AGENT_DOCS="$PWD/dev-skills/agent-docs/scripts/agent-docs"
 "$AGENT_DOCS" help
 ```
 
