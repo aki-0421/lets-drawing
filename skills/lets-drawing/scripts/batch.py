@@ -3,6 +3,7 @@
 import base64
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -13,7 +14,7 @@ from drawing import Drawing
 from junctions import CLEARANCE, Junctions, extend, joined_tip, pen_motion, prepare
 from linework import connect, detect
 from merge import PRIORITIES, Conflict, InkMerge, layer_names
-from overlap import _controls, remove_interval, trim
+from overlap import _controls, remove_interval, retrim, trim, visible_curves
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
@@ -132,28 +133,16 @@ def _resolve(ref, pages, anchors, page, *, hint=False):
     return pages[page]["points"][key]
 
 
-def _visible(art, mark):
-    return next(
-        (
-            cut["pieces"]
-            for event in reversed(art.events)
-            for cut in reversed(event.get("trims", []))
-            if cut["back"] == mark["pen_id"]
-        ),
-        [mark],
-    )
-
-
 def _contact(art, ref, pages, page):
     mark = next((e for e in art.events if e.get("pen_id") == ref["on"]), None)
     if not mark:
         raise ValueError(f"Draw the foreground stroke {ref['on']} first")
-    visible = _visible(art, mark)
+    visible = visible_curves(art.events, mark)
     if not visible:
         raise ValueError("The contact target is already hidden")
     near = _resolve(ref["near"], pages, art.anchors, page, hint=True)
     current = layer_names(art.events).get(mark["layer"], mark["layer"])
-    return [_controls(piece) for piece in visible], near, current
+    return visible, near, current
 
 
 def _paired_tips(strokes):
@@ -215,9 +204,8 @@ def _separate(art, mark):
     for name in mark["separate"]:
         prior = next(e for e in art.events if e.get("pen_id") == name)
         gap = math.inf
-        for current in _visible(art, mark):
-            for piece in _visible(art, prior):
-                a, b = _controls(current), _controls(piece)
+        for a in visible_curves(art.events, mark):
+            for b in visible_curves(art.events, prior):
                 p, q = (samples(c, 0.2)[1].astype(np.float32) for c in (a, b))
                 distance = cv2.batchDistance(
                     p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1
@@ -231,6 +219,67 @@ def _separate(art, mark):
         if not math.isfinite(gap):
             raise ValueError(f"Cannot check separation from a hidden stroke {name}")
         yield {"with": name, "gap": round(gap, 3)}
+
+
+def _retrim_ends(art, engine, front, item, layers, pages, default):
+    """At the new pen lift, revisit selected ends on earlier saved sweeps."""
+    lift = art.events[-1]
+    for spec in item.get("retrim", []):
+        name = spec["back"]
+        if name not in engine.marks:
+            raise ValueError(f"Draw {name} before retrimming it")
+        near = (
+            _resolve(
+                spec["near"], pages, art.anchors, item.get("page", default), hint=True
+            )
+            if "near" in spec
+            else None
+        )
+        yield retrim(
+            art,
+            front,
+            engine.marks[name],
+            spec["end"],
+            near=near,
+            limit=spec.get("max_distance", 12),
+            lift=lift,
+        )
+
+    if front["layer"] not in layers or item.get("auto_retrim") is False:
+        return
+    # Proximity only narrows the search. A real transverse crossing on
+    # the unused part of the stored sweep is required to change any ink.
+    radius = 5
+    xy = np.vstack([samples(c)[1] for c in visible_curves(art.events, front)])
+    lo, hi = xy.min(axis=0) - radius, xy.max(axis=0) + radius
+    protected = {cut["back"] for cut in lift.get("trims", [])}
+    protected.update(front.get("separate", []))
+    anchors = Counter(tuple(p) for p in art.anchors.values())
+    for name, mark in engine.marks.items():
+        if (
+            name in protected
+            or name == front["pen_id"]
+            or "motion" not in mark
+            or engine.names.get(mark["layer"], mark["layer"]) != front["layer"]
+        ):
+            continue
+        for side in ("start", "end"):
+            pt = art.anchors.get(f"{name}.{side}")
+            if (
+                pt is None
+                or anchors[tuple(pt)] != 1
+                or not np.all((lo <= pt) & (pt <= hi))
+            ):
+                continue
+            if np.linalg.norm(xy - pt, axis=1).min() > radius + 0.1 or engine.attached(
+                mark, pt, front["layer"]
+            ):
+                continue
+            cut = retrim(
+                art, front, mark, side, limit=radius, automatic=True, lift=lift
+            )
+            if cut:
+                yield cut
 
 
 def _selection(item, page, runs, junctions, tip):
@@ -574,6 +623,9 @@ def draw_plan(plan, root, allow_merge=False):
         frozenset([pair["from"], pair["into"]]) for pair in plan.get("merges", [])
     }
     paired = _paired_tips(plan["strokes"])
+    layers = plan.get("auto_retrim", [])
+    if not isinstance(layers, list) or not all(isinstance(k, str) for k in layers):
+        raise ValueError("List the auto_retrim layers by name")
     waiting = {}
     for row in plan["strokes"]:
         if row.get("priority") not in PRIORITIES:
@@ -610,7 +662,7 @@ def draw_plan(plan, root, allow_merge=False):
                 raise ValueError(
                     "Choose an earlier, unpaired stroke in this batch for join"
                 )
-            other, other_fit = previous
+            other, other_fit, other_item = previous
             near = (
                 _resolve(
                     spec["near"],
@@ -624,12 +676,18 @@ def draw_plan(plan, root, allow_merge=False):
             )
             cuts = _join(art, other, event, spec, plan.get("join_parts", {}), near)
             fits[-1]["trims"].extend(cuts)
+            fits[-1]["trims"].extend(
+                _retrim_ends(art, engine, other, other_item, layers, pages, default)
+            )
             if "separate" in other:
                 other_fit["separate"] = list(_separate(art, other))
             merged.extend(engine.stroke(other, allow_merge, pending, lift=event))
         elif item["id"] in paired:
-            waiting[item["id"]] = event, fits[-1]
+            waiting[item["id"]] = event, fits[-1], item
             continue
+        fits[-1]["trims"].extend(
+            _retrim_ends(art, engine, event, item, layers, pages, default)
+        )
         if "separate" in event:
             fits[-1]["separate"] = list(_separate(art, event))
         merged.extend(engine.stroke(event, allow_merge, pending))
@@ -639,6 +697,17 @@ def draw_plan(plan, root, allow_merge=False):
         if join.get("priority") not in PRIORITIES:
             raise ValueError(f"Choose a merge priority for {join['from']}")
         merged.extend(engine.layers(join["from"], join["into"], join["priority"]))
+    # A later contact with a third stroke must not close a reviewed gap.
+    changed = {c["back"] for f in fits for c in f["trims"] if "retrim" in c}
+    if changed:
+        reports = {f["id"]: f for f in fits}
+        for mark in art.events:
+            if "separate" in mark and changed.intersection(
+                [mark["pen_id"], *mark["separate"]]
+            ):
+                gaps = list(_separate(art, mark))
+                if mark["pen_id"] in reports:
+                    reports[mark["pen_id"]]["separate"] = gaps
     missing = set(owners) - {e["edge"] for e in art.events if "edge" in e}
     if missing:
         raise ValueError(f"Missing foreground strokes for {sorted(missing)}")

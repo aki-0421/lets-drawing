@@ -1,9 +1,10 @@
 """Resolve model-selected foreground occlusions without erasing nearby strokes."""
 
 import numpy as np
-from bezier import crossings, evaluate, samples, subcurve
+from bezier import crossings, evaluate, has_loop, samples, subcurve
 from brush import centerline
 from curves import path_data
+from turns import check_bends
 
 
 def _controls(event):
@@ -36,20 +37,59 @@ def _pieces(curve, pressure, visible):
         yield {"path": path_data(c), "pressure": profile}
 
 
+def last_cut(events, name):
+    return next(
+        (
+            cut
+            for e in reversed(events)
+            for cut in reversed(e.get("trims", []))
+            if cut["back"] == name
+        ),
+        None,
+    )
+
+
+def visible_curves(events, mark):
+    cut = last_cut(events, mark["pen_id"])
+    return [_controls(piece) for piece in (cut["pieces"] if cut else [mark])]
+
+
+def _source(events, mark, *, reserve=False):
+    """Read the current intervals without rewriting an earlier pen event."""
+    cut = last_cut(events, mark["pen_id"])
+    visible = cut["visible"] if cut else [[0.0, 1.0]]
+    using_motion = bool(cut and cut.get("from_motion"))
+    if "motion" in mark and (reserve or using_motion):
+        full = mark["motion"]
+        if not using_motion and mark["path"] != full["path"]:
+            # Existing trims refer to the nominal stroke, between the two
+            # extra spans. Map all surviving intervals together exactly once.
+            a, b = full["visible"]
+            visible = (a + (b - a) * np.asarray(visible)).tolist()
+        return _controls(full), visible, True
+    return _controls(mark), visible, False
+
+
 def trim(art, front, spec, near=None):
     marks = {e["pen_id"]: e for e in art.events if "pen_id" in e}
     name = spec["back"]
     if name not in marks or name == front["pen_id"]:
         raise ValueError(f"Draw the complete rear stroke {name} first")
     back = marks[name]
-    curve = _controls(back)
+    curve, visible, _ = _source(art.events, back)
     mode = spec["hide"]
     hits = crossings(curve, _controls(front)) if mode != "all" else []
+    if mode in ("start", "end") and "with" not in spec:
+        hits = [t for t in hits if any(a < t < b for a, b in visible)]
+        if not hits and "motion" in back:
+            return retrim(art, front, back, mode, near=near)
     if "with" in spec:
         previous = marks.get(spec["with"])
         if mode != "between" or not previous or not hits:
             raise ValueError("Use with for two different crossing front strokes")
-        earlier = crossings(curve, _controls(previous))
+        earlier = sorted(
+            t for c in visible_curves(art.events, previous) for t in crossings(curve, c)
+        )
         if not earlier:
             raise ValueError(f"{name} does not cross {spec['with']}")
         hits = sorted(earlier + hits)
@@ -76,15 +116,84 @@ def trim(art, front, spec, near=None):
     return remove_interval(art, front, back, a, b)
 
 
+def _transverse(curve, t, target, xy):
+    """A grazing contact is not evidence for closing a gap."""
+
+    def tangent(c, u):
+        p, q = evaluate(c, np.clip([u - 1e-5, u + 1e-5], 0, 1))
+        return (q - p) / max(1e-10, np.linalg.norm(q - p))
+
+    v = tangent(curve, t)
+    for u in crossings(target, curve):
+        if np.linalg.norm(evaluate(target, [u])[0] - xy) < 0.002:
+            return abs(v @ tangent(target, u)) < np.cos(np.radians(20))
+    return False
+
+
+def retrim(art, front, back, end, *, near=None, limit=12, automatic=False, lift=None):
+    """Reopen only the requested outer end, retaining any interior occlusions."""
+    name = back["pen_id"]
+    other = front["pen_id"]
+    if end not in ("start", "end") or not np.isfinite(limit) or limit <= 0:
+        raise ValueError("Choose start or end and a positive retrim distance")
+    if (
+        name == other
+        or other in back.get("separate", [])
+        or name in front.get("separate", [])
+    ):
+        raise ValueError(f"Cannot retrim {name} against {other}")
+    curve, visible, using_motion = _source(art.events, back, reserve=True)
+    if not visible:
+        raise ValueError(f"Cannot restore a hidden stroke {name}")
+    side = 0 if end == "start" else -1
+    old = visible[side][side]
+    ts, _, arc = samples(curve)
+    candidates = []
+    for target in visible_curves(art.events, front):
+        for t in crossings(curve, target):
+            if not (t < visible[0][1] if side == 0 else t > visible[-1][0]):
+                continue
+            travel = np.interp(t, ts, arc) - np.interp(old, ts, arc)
+            outward = -travel if side == 0 else travel
+            if abs(travel) > limit or (automatic and outward <= 0.2):
+                continue
+            xy = evaluate(curve, [t])[0]
+            if automatic and not _transverse(curve, t, target, xy):
+                continue
+            candidates.append(
+                (abs(travel) if near is None else np.linalg.norm(xy - near), t)
+            )
+    if not candidates:
+        if automatic:
+            return None
+        raise ValueError(
+            f"No local crossings on the saved motion of {name}.{end} with {other}"
+        )
+    _, stop = min(candidates)
+    kept = [list(interval) for interval in visible]
+    kept[side][side] = stop
+    part = subcurve(curve, *kept[side])
+    if has_loop(part.round(3)):
+        raise ValueError(f"Loop in retrim of {name}.{end}")
+    check_bends(part.round(3), name)
+    a, b = (0.0, stop) if side == 0 else (stop, 1.0)
+    trigger = lift or front
+    cut = _record_cut(art, trigger, back, curve, kept, a, b, using_motion)
+    info = {
+        "on": other,
+        "end": end,
+        "automatic": automatic,
+        "previous": old,
+        "at": evaluate(curve, [stop])[0].round(3).tolist(),
+    }
+    trigger["trims"][-1]["retrim"] = cut["retrim"] = info
+    return cut
+
+
 def remove_interval(art, front, back, a, b):
     """Keep unoccluded intervals on the original cubic, including earlier cuts."""
     name = back["pen_id"]
-    curve = _controls(back)
-    visible = [[0.0, 1.0]]
-    for e in art.events:
-        for earlier in e.get("trims", []):
-            if earlier["back"] == name:
-                visible = earlier["visible"]
+    curve, visible, using_motion = _source(art.events, back)
     kept = []
     for start, end in visible:
         if start < a:
@@ -93,6 +202,11 @@ def remove_interval(art, front, back, a, b):
             kept.append([max(b, start), end])
     if kept == visible:
         raise ValueError(f"{name} already hidden there")
+    return _record_cut(art, front, back, curve, kept, a, b, using_motion)
+
+
+def _record_cut(art, front, back, curve, kept, a, b, using_motion):
+    name = back["pen_id"]
     joins = {}
     trigger = front.get("pen_id", f"merge{len(art.events)}")
     for i, t in enumerate(v for v in (a, b) if 0 < v < 1):
@@ -116,6 +230,8 @@ def remove_interval(art, front, back, a, b):
         "joins": joins,
         "pieces": list(_pieces(curve, back["pressure"], kept)),
     }
+    if using_motion:
+        change["from_motion"] = True
     front.setdefault("trims", []).append(change)
     return {key: value for key, value in change.items() if key != "pieces"}
 

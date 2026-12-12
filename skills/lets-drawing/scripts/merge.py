@@ -123,8 +123,15 @@ class InkMerge:
         if "pen_id" in event:
             self.marks[event["pen_id"]] = event
         for change in event.get("trims", []):
-            self.intervals[change["back"]] = change["visible"]
-            self.samples.pop(change["back"], None)
+            key = change["back"]
+            self.intervals[key] = change["visible"]
+            self.samples.pop(key, None)
+            if change.get("from_motion"):
+                # New intervals refer to the complete saved sweep. Keep the
+                # nominal path in the replay event unchanged.
+                mark = self.marks[key]
+                self.marks[key] = dict(mark, path=mark["motion"]["path"])
+                self.bounds.pop(key, None)
 
     def _bounds(self, mark):
         key = mark["pen_id"]
@@ -142,6 +149,22 @@ class InkMerge:
         if key not in self.samples:
             self.samples[key] = list(_samples(mark, self.intervals.get(key, [[0, 1]])))
         return self.samples[key]
+
+    def attached(self, mark, point, layer):
+        """A T on another contour has no shared endpoint in the anchor table."""
+        for key, other in self.marks.items():
+            if (
+                key == mark["pen_id"]
+                or self.names.get(other["layer"], other["layer"]) != layer
+            ):
+                continue
+            x, y, r, b = self._bounds(other)
+            if not (x <= point[0] <= r and y <= point[1] <= b):
+                continue
+            for _, xy, radii, _ in self._visible(other):
+                if np.any(np.linalg.norm(xy - point, axis=1) <= np.maximum(0.3, radii)):
+                    return True
+        return False
 
     def resolve(self, incoming, existing, priority, trigger, apply):
         if priority not in PRIORITIES:
@@ -210,6 +233,11 @@ class InkMerge:
         covered = {c["back"] for c in event.get("trims", [])}
         if lift is not None:
             covered.add(lift["pen_id"])
+            covered.update(
+                c["back"]
+                for c in lift.get("trims", [])
+                if c.get("retrim", {}).get("on") == event["pen_id"]
+            )
         existing = [
             e
             for e in self.marks.values()

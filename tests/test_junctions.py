@@ -337,3 +337,123 @@ def test_approaching_curves_remain_separate_even_when_sweeps_cross(tmp_path):
     end = art.anchors["a.end"]
     assert end == art.anchors["b.end"] and end[0] > 90
     assert all(c["tip"] == end for c in report["fits"][-1]["trims"])
+
+
+def test_later_batch_retrims_saved_sweep_without_altering_the_old_frame(tmp_path):
+    from drawing import Drawing
+    from render import Renderer
+
+    plan = tip_plan(tmp_path, [[12, 60], [95, 60]], [[99, 12], [99, 110]])
+    second = plan["strokes"].pop()
+    old, _ = draw_plan(plan, tmp_path)
+    path = tmp_path / "old.json"
+    old.save(path)
+    original = path.read_bytes()
+    plan.update(base=path.name, strokes=[second], auto_retrim=["hair"])
+    art, report = draw_plan(plan, tmp_path)
+    (cut,) = report["fits"][0]["trims"]
+    assert cut["from_motion"] and cut["retrim"]["end"] == "end"
+    assert art.anchors["a.end"] == [99, 60]
+    assert path.read_bytes() == original and art.events[: len(old.events)] == old.events
+    at = next(i for i, e in enumerate(art.events) if e.get("pen_id") == "b")
+    r = Renderer(art).advance(at)
+    assert r.preview().getpixel((97, 60))[3] == 0
+    assert r.advance().preview().getpixel((97, 60))[3] > 200
+    assert r.preview().getpixel((103, 60))[3] == 0
+    art.save(tmp_path / "later.json")
+    assert (
+        Renderer(Drawing.load(tmp_path / "later.json")).advance().preview().tobytes()
+        == r.preview().tobytes()
+    )
+
+
+def test_retrim_preserves_hidden_middle_and_can_shorten_again(tmp_path):
+    from render import Renderer
+
+    plan = tip_plan(tmp_path, [[10, 60], [140, 60]], [[40, 20], [63, 95], [85, 20]])
+    plan["strokes"][1]["trim"] = [{"back": "a", "hide": "between"}]
+
+    def crossing(name, x, action):
+        return {"id": name, "priority": "new", "points": [[x, 15], [x, 110]], **action}
+
+    plan["strokes"].extend(
+        [
+            crossing("c", 130, {"trim": [{"back": "a", "hide": "end"}]}),
+            crossing("d", 138, {"retrim": [{"back": "a", "end": "end"}]}),
+            crossing("e", 146, {"retrim": [{"back": "a", "end": "end"}]}),
+            crossing("f", 142, {"retrim": [{"back": "a", "end": "end"}]}),
+        ]
+    )
+    art, report = draw_plan(plan, tmp_path)
+    assert art.anchors["a.end"] == [142, 60]
+    for row, x in zip(report["fits"][3:], [138, 146, 142], strict=True):
+        (cut,) = row["trims"]
+        assert cut["retrim"]["at"] == [x, 60] and len(cut["visible"]) == 2
+    result = Renderer(art).advance().preview()
+    assert result.getpixel((63, 60))[3] == result.getpixel((144, 60))[3] == 0
+    assert result.getpixel((140, 60))[3] > 200
+
+
+def test_automatic_retrim_respects_separate_and_ignores_shallow_approach(tmp_path):
+    plan = tip_plan(
+        tmp_path, [[10, 50], [95, 50]], [[99, 10], [99, 85]], separate=["a"]
+    )
+    plan["auto_retrim"] = ["hair"]
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["a.end"] == [95, 50]
+    assert not any(e.get("trims") for e in art.events)
+    plan["strokes"][1].update(retrim=[{"back": "a", "end": "end"}])
+    with pytest.raises(ValueError, match="Cannot retrim"):
+        draw_plan(plan, tmp_path)
+    plan = tip_plan(tmp_path, [[10, 50], [95, 50]], [[97, 49.8], [147, 54.8]])
+    plan["auto_retrim"] = ["hair"]
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["a.end"] == [95, 50]
+
+
+def test_retrim_against_first_side_of_a_pair_uses_the_final_tip(tmp_path):
+    plan = tip_plan(
+        tmp_path, [[20, 60], [90, 60]], [[100, 10], [100, 52]], join={"with": "a"}
+    )
+    plan["strokes"][0]["retrim"] = [{"back": "rear", "end": "end"}]
+    plan["strokes"].insert(
+        0, {"id": "rear", "points": [[55, 10], [55, 55]], "priority": "new"}
+    )
+    art, report = draw_plan(plan, tmp_path)
+    assert art.anchors["rear.end"] == [55, 60]
+    assert art.anchors["a.end"] == art.anchors["b.end"] == [100, 60]
+    assert report["fits"][-1]["trims"][-1]["retrim"]["on"] == "a"
+    # The overshoot beyond the tip is hidden when the pair is complete.
+    plan["strokes"][0]["points"] = [[112, 10], [112, 55]]
+    with pytest.raises(ValueError, match="No local crossings"):
+        draw_plan(plan, tmp_path)
+
+
+def test_auto_retrim_leaves_a_tip_that_already_meets_a_through_stroke(tmp_path):
+    plan = tip_plan(tmp_path, [[20, 60], [91, 60]], [[91, 10], [91, 100]])
+    plan["auto_retrim"] = ["hair"]
+    plan["strokes"].append(
+        {"id": "c", "priority": "new", "points": [[95, 10], [95, 100]]}
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["a.end"] == [91, 60]
+    assert not art.events[-2].get("trims")
+    plan["strokes"][-1]["retrim"] = [{"back": "a", "end": "end"}]
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["a.end"] == [95, 60]
+
+
+def test_another_stroke_cannot_reopen_a_path_across_a_protected_gap(tmp_path):
+    plan = tip_plan(
+        tmp_path, [[15, 45], [80, 45]], [[85, 5], [85, 100]], separate=["a"]
+    )
+    plan["strokes"].append(
+        {
+            "id": "c",
+            "priority": "new",
+            "points": [[90, 20], [90, 90]],
+            "retrim": [{"back": "a", "end": "end"}],
+        }
+    )
+    with pytest.raises(ValueError, match="visible gap"):
+        draw_plan(plan, tmp_path)
