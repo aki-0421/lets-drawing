@@ -30,6 +30,8 @@ Node.js 18 以上、初回のネット接続、アーカイブ展開用の tar �
 
 点選択の一筆ごとに `priority` で `new`（新しい線）か `existing`（既存の線）を選びます。通常の `batch` は未解決の重なりを拒否し、`conflicts.json` に位置と筆IDを記録します。確認後は `batch --merge` で優先した線を残します。部位ごとの線画層は `merge --from 前髪 --into 髪線 --priority new` のようにまとめられます。
 
+後から描いた髪の輪郭に隙間ができたら、保存した運筆と新しい輪郭の交点まで `retrim` で既存の線を切り直せます。`auto_retrim` では対象の層を選べます。
+
 線画確定前に [cleanup コマンド](skills/lets-drawing/references/cleanup.md)で二重線、揺れ、隙間、塗り分けの衝突を確認できます。番号を選んで修正した結果は別の履歴に保存されます。
 
 [手描きのアニメ塗り](skills/lets-drawing/references/painting.md)を標準にし、影、艶、色トレスを部位ごとに編集できる形で残します。[線画の検査とレイヤー設計](docs/illustration/layers-and-cleanup.md)に編集単位と合成方法をまとめています。
