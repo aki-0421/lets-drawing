@@ -49,6 +49,7 @@ def _ribbon(path, width, pressure):
             )
             (x, y), (dx, dy) = measure.getPosTan(t * length)
             if i == 0:
+                start = (x, y, radius)
                 outline.moveTo(x - dy * radius, y + dx * radius)
             else:
                 outline.lineTo(x - dy * radius, y + dx * radius)
@@ -56,6 +57,9 @@ def _ribbon(path, width, pressure):
         for point in reversed(right):
             outline.lineTo(*point)
         outline.close()
+        # Match the ribbon winding so the overlaps fill instead of punching holes.
+        outline.addCircle(*start, skia.PathDirection.kCCW)
+        outline.addCircle(x, y, radius, skia.PathDirection.kCCW)
         if not measure.nextContour():
             break
     return outline

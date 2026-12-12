@@ -95,7 +95,8 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
     norm = max(0.1, float(np.median(weight[skeleton > 0])))
     candidates = []
     for chain, taper_in, taper_out in _chains(skeleton):
-        if len(chain) < min_length:
+        # Even a two-pixel bridge can close two neighboring regions.
+        if len(chain) < min_length and (taper_in or taper_out):
             continue
         path = _smooth(chain, scale, tolerance)
         if path is None:

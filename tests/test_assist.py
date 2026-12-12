@@ -50,3 +50,21 @@ def test_bucket_fill_does_not_escape_or_copy_reference(tmp_path):
     assert im.getpixel((20, 25)) == (255, 0, 0, 255)
     assert im.getpixel((60, 25)) == (0, 255, 0, 255)
     assert all(im.getpixel((x, 25))[3] == 255 for x in range(12, 87))
+
+
+def test_short_link_between_junctions_survives_noise_filter(tmp_path):
+    rough = Image.new("RGB", (40, 28), "white")
+    pen = ImageDraw.Draw(rough)
+    pen.line([(1, 14), (38, 14)], fill="black")
+    pen.line([(18, 2), (18, 14)], fill="black")
+    pen.line([(21, 14), (21, 26)], fill="black")
+    pen.line([(2, 2), (4, 2)], fill="black")
+    path = tmp_path / "junction.png"
+    rough.save(path)
+    art = Drawing(80, 56)
+    layer = art.layer("ink")
+    for line in trace(path, art, min_length=6):
+        line.draw(layer, "#000000", 2.5)
+    alpha = Renderer(art).advance().preview().getchannel("A")
+    assert alpha.getpixel((40, 29)) == 255
+    assert alpha.getpixel((6, 5)) == 0

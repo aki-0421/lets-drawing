@@ -74,3 +74,11 @@ def test_resume_by_layer_name(tmp_path):
     other = Drawing.load(tmp_path / "work.json")
     other.layer("shadow", mode="multiply", clip=other["skin"]).wash("#8800ff")
     assert Renderer(other).advance().preview().getpixel((2, 2)) == (136, 0, 0, 255)
+
+
+def test_pressure_caps_match_round_brush():
+    d = Drawing(48, 32)
+    layer = d.layer("ink")
+    layer.stroke("M10 16L36 16", "#232323", 10, pressure=[1, 1])
+    alpha = Renderer(d).advance().preview().getchannel("A")
+    assert min(alpha.getpixel((x, 16)) for x in range(6, 40)) == 255
