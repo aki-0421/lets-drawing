@@ -4,20 +4,7 @@ import json
 import math
 from pathlib import Path
 
-MODES = {
-    "normal": "SrcOver",
-    "multiply": "Multiply",
-    "screen": "Screen",
-    "overlay": "Overlay",
-    "soft_light": "SoftLight",
-    "hard_light": "HardLight",
-    "darken": "Darken",
-    "lighten": "Lighten",
-    "color_dodge": "ColorDodge",
-    "color_burn": "ColorBurn",
-    "linear_burn": None,
-    "linear_dodge": None,
-}
+from blending import MODES
 
 
 def linear(start, end, *colors):
