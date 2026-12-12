@@ -7,31 +7,37 @@
 `art.py` のトップレベルに `art` を定義する。座標の単位は原寸 px で左上原点。どの例も同梱の起動スクリプト経由で実行できる。
 
 ```python
-from drawing import Drawing, linear, radial
+from drawing import Drawing
 
 art = Drawing(640, 800)
 art.stage("線画", weight=3)
-ink = art.layer("髪・線")
+ink = art.layer("髪・線", folder="人物/線画")
 curve = "M130 545 C70 260 440 70 515 225 Q300 270 130 545 Z"
 ink.stroke(curve, "#512d45", 4, pressure=[1, 1.2, .75, .9, 1])
 art.stage("ベタ")
-hair = art.layer("髪", below=ink)
+hair = art.layer("髪", below=ink, folder="人物/髪")
 hair.fill(curve, "#ed95ab")
 art.stage("影と光", weight=4)
-shadow = art.layer("髪・投影", clip=hair, mode="multiply", opacity=.57)
-shadow.fill("M100 550 Q210 250 420 230 L460 600 Z", "#bd719a")
-shadow.stroke("M140 514Q225 310 362 260", "#000", 36, erase=True, opacity=.5, blur=13)
-glow = art.layer("髪・反射", clip=hair, mode="screen", opacity=.5)
-glow.wash(linear((100, 450), (300, 295), "#87abff", "#87abff00"))
-glow.ellipse(290, 245, 75, 18, radial((290, 245), 75, "#ffe4bd", "#ffe4bd00"))
+shadow = art.layer("髪・投影", clip=hair)
+shadow.stroke("M182 283 Q133 355 145 536", "#ce6588", 56, pressure=[.04, 1, .82, .12])
+shadow.mask("M178 298 Q163 352 168 436", 24, pressure=[1, .6, .04])
+glow = art.layer("髪・反射", clip=hair, mode="screen", opacity=.6)
+glow.stroke("M202 282 Q227 272 296 281", "#ffd7bb", 18, pressure=[.05, 1, .5, .08])
 ```
 
 - `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。
 - `art.layer("固有名")` は最上段に追加し、`below=既存の下地` はその直下に挿入。遅れて描く背景にも使う。普通のレイヤーはすべて下地にできる。`clip=下地` はその下地のクリップ列の一番上に自動配置。クリップした層をさらに下地にしない。
-- `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。描画モードは `normal multiply screen overlay soft_light hard_light darken lighten color_dodge color_burn`。
+- `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。描画モードは `normal multiply screen overlay soft_light hard_light darken lighten color_dodge color_burn linear_dodge linear_burn`。
 - `stroke(SVGパス, 色, 太さ)` は丸端。筆圧指定時は経路長に沿って等間隔の倍率を補間する。抜きは `pressure=[.8,1,1,.75,.05]` など。一本の線に一回呼ぶ。`fill(SVGパス, 色)` は偶奇規則で穴も表現できる。`ellipse(中心x, 中心y, 半径x, 半径y, 色)`、`wash(色)` は楕円と全面塗り。
 - 各操作の `opacity=0..1` は一筆の濃さ、`blur=数値` はぼかしの σ、`erase=True` はそのレイヤーの透明度を削る。色は `#RRGGBB`、`#RRGGBBAA`、`linear(始点, 終点, 色1, 色2, ...)`、`radial(中心, 半径, 色1, 色2, ...)`。筆圧と不透明度を分ける。
 - `art = Drawing.load("final/art.json")` からの追記も可能。`art["髪"]` で既存層を取り出す。元の線や塗りを直すなら、レシピの該当の一筆を変更し、後続の塗り分けを再確認する。修正前の履歴は別名で残す。
+
+## フォルダーとマスク
+
+- `folder="人物/髪"` を下地に指定すると PSD の中に実際の階層を作る。フォルダーは通過モード。子の `clip=hair` にはフォルダーを指定しない。後から同じフォルダーの層を作るとその中の最上段に入る。層名は作品全体で一意にする。
+- 先に背景、肌、髪、服、顔、線画、仕上げなど[重なりの順](painting.md)を決めて空の下地を下から作ると、筆順と分離できる。後から挿入する場合、`below` には上側のフォルダーの最下層を指定する。同じフォルダーが離れる順序では PSD を保存できないので、一組ずつ連続させる。
+- `layer.mask(path, width, pressure=[...])` でマスクに一筆入れて隠す。`width` を省くと閉じた範囲を隠す。`reveal=True` で戻す。濃度は `opacity`。元の色の筆と別々に編集できるので、房の影、艶の切れ目、服の柄の整理に使う。マスクも一筆ずつ再生される。
+- `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。標準の色影は通常合成で選び、効果を使うなら必要な狭い面で試す。グラデーションの操作は依頼がある場合に限る。
 
 ## 表示と書き出し
 

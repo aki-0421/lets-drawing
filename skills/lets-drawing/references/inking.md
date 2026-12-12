@@ -25,11 +25,11 @@
 from inking import trace, line_map, pen_order, underlay
 from curves import smooth_path
 
-lines = trace("concept/line.png", art)
+lines = trace("concept/line.png", art, stabilize=3)
 line_map("concept/line.png", art, lines, "plan.png", start=0, end=30)
 art.stage("清書用下絵")
 guide = underlay(art, lines, opacity=.30)
-ink = art.layer("清書")
+ink = art.layer("輪郭", folder="人物/線画")
 # Assign IDs and start positions from the actual plan.
 for name, ids, start, flow in [
     ("頬", [2], (215, 310), (0, 1)),
@@ -52,6 +52,13 @@ guide.set(visible=False)
 
 `trace` は暗線の白地・透明地のみ。線位置をキャンバス座標へ合わせ、`path`、`pressure`、`weight`、`box` を返す。薄い線が消えたら `threshold=205` を少し上げる。元の px 単位で `min_length=4`、曲線近似の許容幅 `tolerance=.85` を調整。数値を下げると短い線や細部も拾う。ノイズも増えるので目視する。線画単独を白地で開き、顔・交点・小物を200%表示して引き直す。
 
+## 線の揺れと歪みを直して確定する
+
+- `trace(..., stabilize=3)` と `smooth_path(..., stabilize=3)` は点列を等距離で測り直し、細かな揺れを抑えてから滑らかな曲線に戻す。数値は半径で、画像の抽出時は元画像px、手指定の点列はキャンバスpx。0で補正を切れる。
+- 線の跳ねが残る頬や肩だけ半径を4〜6程度に上げて比較する。繊細な目や装飾の角が崩れたら1〜2へ戻す。手で指定したパスに波があるときは `ink.stroke(path, color, width, stabilize=4)`。すでに意図どおりのベジェや尖った角に再補正は不要。
+- ゆっくり大きく歪む輪郭は手ぶれ補正だけでは直せない。始点・最も張る点・終点と両端の接線を基に一筆で引き直す。線の上から重ねて隠さない。
+- [クリンナップ](cleanup.md)の `cleanup` を使い、重複や隙間の修正と塗り分けの試行を済ませる。以降は修正後の履歴から進める。
+
 ## 塗り分け
 
 閉じたパスは同じ形を下地に `fill` できる。複雑な線画には `Regions` を使う。背景・髪・肌・服・隙間の内側に代表点を取り、線の修正後は領域番号が変わるため点から取り直す。
@@ -64,7 +71,7 @@ r.map("regions.png", min_area=40)
 warnings = []
 palette = r.sample("concept/flat.png", warnings=warnings)
 print(warnings)
-skin = art.layer("肌", below=ink)
+skin = art.layer("肌", below=ink, folder="人物/肌")
 # Replace coordinates with interior points on this canvas.
 parts = r.parts({"顔": [(300, 320)], "髪": [(260, 170)], "背景": [(5, 5)]})
 for i in parts["顔"]:
