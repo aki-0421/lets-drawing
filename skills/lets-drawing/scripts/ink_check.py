@@ -117,7 +117,10 @@ def inspect(art, rough, tolerance=2, corrections=None):
     threshold = guide.get("threshold", 205)
     gray, alpha, source = read_rough(rough, threshold)
     check_source(art, source, gray.size)
-    raw = {f"L{i}": p for i, p in enumerate(detect(alpha), 1)}
+    raw = {
+        f"L{i}": p
+        for i, p in enumerate(detect(alpha, 255 - np.asarray(gray), threshold), 1)
+    }
     if not raw:
         raise ValueError("No lines detected in the rough")
     eye_paint = {}

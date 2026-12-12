@@ -18,7 +18,7 @@ def skeleton(mask):
 def _corners(p, closed):
     """Identify a returning tip at the scale of a few pixels, not raster stairs."""
     n = len(p)
-    span = min(6, max(1, n // 4))
+    span = min(10, max(1, n // 4))
     indices = np.arange(n)
     if not closed:
         indices = indices[span:-span]
@@ -79,25 +79,50 @@ def _arcs(p):
             yield p[a : b + 1]
 
 
-def detect(alpha):
-    """Stable whole-image IDs, independent of the requested crop and spacing."""
-    thin = skeleton(alpha)
-    paths = []
-    # Subpixel refinement uses the same offset at a shared junction.
-    density = alpha.astype(np.float32)
+def coverage(tone, threshold=205):
+    """Recover the ink cores without merging neighboring antialiased edges."""
+    # Retain the full grayscale ramp until after interpolation. A single
+    # absolute cutoff creates alternating bridges and holes in narrow gaps.
+    fine = cv2.resize(tone, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    peak = cv2.dilate(fine, np.ones((5, 5), np.uint8))
+    seed = 256 - threshold
+    support = (fine >= np.maximum(seed * 0.52, peak * 0.63)).astype(np.uint8)
+    # Hysteresis keeps a pale continuation when it reaches a solid line.
+    n, labels = cv2.connectedComponents(support)
+    strong = np.bincount(labels[fine >= seed], minlength=n) > 0
+    strong[0] = False
+    support = strong[labels].astype(np.uint8)
+    # Close only enclosed subpixel pinholes. Never dilate the whole image.
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(1 - support, connectivity=4)
+    holes = stats[:, cv2.CC_STAT_AREA] <= 6
+    holes[0] = False
+    holes[np.unique(np.r_[labels[0], labels[-1], labels[:, 0], labels[:, -1]])] = False
+    support[holes[labels]] = 1
+    return fine * support
 
-    def offset(kernel):
-        return cv2.filter2D(density, -1, kernel) / weight
+
+def detect(alpha, tone=None, threshold=205):
+    """Stable whole-image IDs, independent of the requested crop and spacing."""
+    weight_map = coverage(alpha if tone is None else tone, threshold)
+    thin = skeleton(weight_map)
+    paths = []
+    # Estimate the optical center between samples in the finer grid.
+    density = weight_map.astype(np.float32)
 
     weight = np.maximum(cv2.boxFilter(density, -1, (3, 3), normalize=False), 1)
     horizontal = np.tile(np.array([-1, 0, 1], np.float32), (3, 1))
-    dx, dy = offset(horizontal), offset(horizontal.T)
-    walks = _continuous(list(_chains(thin)))
+    dx = cv2.filter2D(density, -1, horizontal) / weight
+    dy = cv2.filter2D(density, -1, horizontal.T) / weight
+    del density, weight, weight_map
+    # A half-pixel spur created at a junction is part of the shared tip.
+    # Keep separate taps and short bridges between two different junctions.
+    chains = [c for c in _chains(thin) if not (len(c[0]) <= 2 and c[1] != c[2])]
+    walks = _continuous(chains)
     for segment in (s for chain, _, _ in walks for s in _open_walks(chain)):
         pixels = np.asarray(segment)
         x, y = pixels.T
-        coords = pixels + 0.5 + 0.8 * np.column_stack([dx[y, x], dy[y, x]])
-        for arc in _arcs(coords):
+        coords = pixels + 0.5 + np.column_stack([dx[y, x], dy[y, x]])
+        for arc in _arcs(coords * 0.5):
             if np.linalg.norm(arc[-1] - arc[0]) >= 0.001:
                 paths.append(arc)
     # Preserve single-pixel accents as short pen taps, also subject to review.
@@ -109,7 +134,8 @@ def detect(alpha):
         borderType=cv2.BORDER_CONSTANT,
     )
     for y, x in np.argwhere((thin > 0) & (count == 1)):
-        paths.append(np.array([[x + 0.375, y + 0.5], [x + 0.625, y + 0.5]]))
+        pos = 0.5 * np.array([x + 0.5 + dx[y, x], y + 0.5 + dy[y, x]])
+        paths.append(pos + [[-0.125, 0], [0.125, 0]])
     return sorted(paths, key=len, reverse=True)
 
 

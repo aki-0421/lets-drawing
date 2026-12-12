@@ -61,7 +61,7 @@ def _eye_paint(art, plan, pages):
         raise ValueError("Keep the same eye_paint selection across batches")
     deferred, partial = set(), set()
     for ids in eyes.values():
-        if not isinstance(ids, list):
+        if not isinstance(ids, list) or not ids:
             raise ValueError("List the eye detail line IDs for each side")
         for spec in ids:
             key = spec.get("line") if isinstance(spec, dict) else spec

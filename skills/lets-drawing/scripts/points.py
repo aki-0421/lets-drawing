@@ -32,12 +32,12 @@ def crop_box(size, crop):
     return x, y, x + w, y + h
 
 
-def candidates(alpha, box, step=5, tolerance=0.55):
+def candidates(alpha, box, step=5, tolerance=0.55, *, tone=None, threshold=205):
     x0, y0, x1, y1 = box
     coords = {}
     ids = {}
     lines = {}
-    for number, raw in enumerate(detect(alpha), 1):
+    for number, raw in enumerate(detect(alpha, tone, threshold), 1):
         if np.any(raw.max(axis=0) < [x0, y0]) or np.any(raw.min(axis=0) >= [x1, y1]):
             continue
         points = simplify(raw, step, tolerance)
@@ -137,7 +137,14 @@ def labels(image, coords, box, zoom, color):
 def suggest(args):
     gray, alpha, digest = read_rough(args.rough, args.threshold)
     box = crop_box(gray.size, args.crop)
-    coords, lines = candidates(alpha, box, args.step, args.curve_error)
+    coords, lines = candidates(
+        alpha,
+        box,
+        args.step,
+        args.curve_error,
+        tone=255 - np.asarray(gray),
+        threshold=args.threshold,
+    )
     if not coords:
         raise ValueError("No ink found in this crop")
     zoom = args.zoom or (3 if args.crop else 1)
@@ -159,6 +166,7 @@ def suggest(args):
     line_map(view.copy(), coords, lines, box, zoom).save(out / "lines.png")
     data = {
         "source": digest,
+        "detector": 2,
         "size": gray.size,
         "box": box,
         "points": coords,

@@ -174,3 +174,32 @@ def test_edit_later_span_preserves_initial_curve_and_pressure(tmp_path):
     assert piece["path"].count("C") >= 2
     assert _controls(piece)[-1, -1, 0] == pytest.approx(140, abs=0.001)
     assert piece["pressure"][-1] > plan["defaults"].get("pressure", [0.55])[-1]
+
+
+def test_slanted_antialiased_edges_do_not_form_a_ladder_of_loops():
+    y, x = np.indices((100, 160))
+    height = 0.28 * x + 17.43
+    gap = 3
+    tone = np.maximum.reduce(
+        [230 * np.exp(-0.5 * ((y - height - k) / 0.83) ** 2) for k in (0, gap)]
+    ).astype(np.uint8)
+    # Their partially transparent edges cross the threshold repeatedly.
+    old = (tone > 50).astype(np.uint8)
+    assert len(np.unique(old.sum(axis=0))) > 1
+    paths = detect(np.where(tone > 50, tone, 0), tone)
+    assert len(paths) == 2
+    for path, offset in zip(sorted(paths, key=lambda p: p[:, 1].mean()), (0, gap)):
+        inside = path[8:-8]
+        error = inside[:, 1] - 0.5 - (0.28 * (inside[:, 0] - 0.5) + 17.43 + offset)
+        assert np.std(error) < 0.14 and abs(error.mean()) < 0.11
+
+
+def test_pale_continuation_uses_original_tone_but_isolated_paper_noise_does_not_seed_a_stroke():
+    tone = np.zeros((66, 90), np.uint8)
+    tone[20, 8:83] = 125
+    tone[20, 16:32] = np.linspace(125, 38, 16)
+    tone[20, 32:56] = 38
+    tone[20, 56:72] = np.linspace(38, 125, 16)
+    tone[48, 15:65] = 30
+    paths = detect(np.where(tone > 50, tone, 0), tone)
+    assert len(paths) == 1 and np.ptp(paths[0][:, 0]) > 70
