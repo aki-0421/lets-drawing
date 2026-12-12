@@ -12,6 +12,7 @@ import batch
 import cleanup
 import merge
 import points
+import pose_refs
 from drawing import Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
@@ -117,12 +118,15 @@ def main():
                 help="target seconds excluding intro and hold, extended to show every stroke",
             )
     merge.register(sub)
+    pose_refs.register(sub)
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
     args = parser.parse_args()
     if args.command == "merge":
         return merge.merge_file(args)
+    if args.command == "pose-refs":
+        return pose_refs.prepare(args)
     if args.command == "suggest":
         return points.suggest(args)
     if args.command == "batch":
