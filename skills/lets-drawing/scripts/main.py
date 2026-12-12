@@ -22,7 +22,7 @@ def read_source(path):
     sys.path.insert(1, str(path.resolve().parent))
     art = runpy.run_path(str(path)).get("art")
     if not isinstance(art, Drawing):
-        raise ValueError("Define art = Drawing(width, height) in the recipe")
+        raise TypeError("Define art = Drawing(width, height) in the recipe")
     return art
 
 

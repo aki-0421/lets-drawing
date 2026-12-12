@@ -1,7 +1,10 @@
 """Replay the record into cropped raster layers. Composite only damaged pixels."""
 
+import base64
 import math
+from io import BytesIO
 
+import numpy as np
 import skia
 from brush import brush, geometry
 from drawing import MODES
@@ -168,7 +171,20 @@ class Renderer:
         damage = layer.bounds
         if op == "paint":
             path, damage = self.paths[index]
-            layer.surface.getCanvas().drawPath(path, brush(event))
+            canvas = layer.surface.getCanvas()
+            if "mask" in event:
+                alpha = Image.open(BytesIO(base64.b64decode(event["mask"])))
+                mask = skia.Image.fromarray(
+                    np.asarray(alpha), colorType=skia.ColorType.kAlpha_8_ColorType
+                )
+                canvas.drawImage(
+                    mask,
+                    *event["rect"][:2],
+                    skia.SamplingOptions(skia.FilterMode.kLinear),
+                    brush(event),
+                )
+            else:
+                canvas.drawPath(path, brush(event))
         elif op == "move":
             self.bases.remove(layer)
             self._insert(layer, event["below"])
