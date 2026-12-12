@@ -121,13 +121,29 @@ def inspect(art, rough, tolerance=2, corrections=None):
     if not raw:
         raise ValueError("No lines detected in the rough")
     eye_paint = {}
+    deferred = []
     targets = raw.copy()
     for side, ids in guide.get("eye_paint", {}).items():
         eye_paint[side] = {}
-        for key in ids:
-            if key not in targets:
+        for spec in ids:
+            key = spec["line"] if isinstance(spec, dict) else spec
+            if key not in targets or any(key in table for table in eye_paint.values()):
                 raise ValueError(f"Unknown or repeated eye detail {key}")
-            eye_paint[side][key] = simplify(targets.pop(key)).round(3).tolist()
+            path = targets.pop(key)
+            if isinstance(spec, dict):
+                # An iris contour may continue along the lower eyelid.
+                d = np.linalg.norm(np.asarray(spec["keep"])[:, None] - path, axis=2)
+                a, b = sorted(np.argmin(d, axis=1))
+                if a == b or d.min(axis=1).max() > 2 or (a == 0 and b == len(path) - 1):
+                    raise ValueError(
+                        f"{key}: choose a proper eyelid interval on the run"
+                    )
+                targets[key] = path[a : b + 1]
+                parts = [p for p in (path[: a + 1], path[b:]) if len(p) > 1]
+            else:
+                parts = [path]
+            deferred.extend(parts)
+            eye_paint[side][key] = [simplify(p).round(3).tolist() for p in parts]
     if not targets:
         raise ValueError("No contours left for the ink check")
     if corrections is not None:
@@ -137,9 +153,8 @@ def inspect(art, rough, tolerance=2, corrections=None):
     marks = defaultdict(list)
     overlay = Image.fromarray(255 - alpha // 2).convert("RGB")
     pen = ImageDraw.Draw(overlay)
-    for ids in eye_paint.values():
-        for key in ids:
-            pen.point(list(map(tuple, raw[key])), fill="#da8a00")
+    for part in deferred:
+        pen.point(list(map(tuple, part)), fill="#da8a00")
     for name, key, path in _visible(art):
         if key is None:
             key = _nearest_run(path, keys, bounds, targets)

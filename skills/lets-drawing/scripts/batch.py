@@ -59,28 +59,35 @@ def _eye_paint(art, plan, pages):
         raise ValueError("Use left and right for eye_paint, as seen on the canvas")
     if current and eyes != current:
         raise ValueError("Keep the same eye_paint selection across batches")
-    deferred = set()
+    deferred, partial = set(), set()
     for ids in eyes.values():
-        if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+        if not isinstance(ids, list):
             raise ValueError("List the eye detail line IDs for each side")
-        for key in ids:
-            if key in deferred:
-                raise ValueError(f"Repeated eye detail {key}")
+        for spec in ids:
+            key = spec.get("line") if isinstance(spec, dict) else spec
+            if not isinstance(key, str) or key in deferred or key in partial:
+                raise ValueError(f"Invalid or repeated eye detail {key}")
             if not current and not any(
                 key in p.get("lines", {}) for p in pages.values()
             ):
                 raise ValueError(f"Unknown eye detail {key}. Include the full page")
-            deferred.add(key)
-    if deferred:
+            if isinstance(spec, dict):
+                keep = np.asarray(spec.get("keep"), dtype=float)
+                if keep.shape != (2, 2) or not np.isfinite(keep).all():
+                    raise ValueError("Choose two endpoints to keep the eyelid")
+                partial.add(key)
+            else:
+                deferred.add(key)
+    if deferred or partial:
         guide["eye_paint"] = eyes
         for item in [*art.events, *plan["strokes"]]:
-            covered = {
+            whole = {
                 item.get("line"),
                 item.get("rough_line"),
-                *item.get("covers", []),
                 *item.get("lines", []),
+                *item.get("rough_lines", []),
             }
-            if covered & deferred:
+            if whole & (deferred | partial) or set(item.get("covers", [])) & deferred:
                 raise ValueError("Keep eye_paint details out of the ink strokes")
 
 
@@ -204,8 +211,8 @@ def _stroke(art, item, pages, default_page):
         ink = art.layer(layer_name, folder=item.get("folder", "人物/線画"), below=front)
     if layer_name == "清書用下絵":
         raise ValueError("Draw on a separate ink layer")
-    width = item.get("width", max(1.25, art.width * 0.0018))
-    pressure = item.get("pressure", [0.65, 1, 0.9, 0.55])
+    width = item.get("width", max(1.0, min(art.width, art.height) / 750))
+    pressure = item.get("pressure")
     if pressure is not None:
         pressure = list(pressure)
         # A shared junction must retain ink even when the stroke tapers.

@@ -97,6 +97,7 @@ def test_lens_is_two_pen_actions_two_timeline_steps_and_one_fill(tmp_path):
     assert all(e["path"].count("M") == 1 and e["path"].count("C") >= 2 for e in pens)
     assert all(f["max"] <= 0.65 and not f["excluded"] for f in report["fits"])
     assert not report["merged"]
+    assert all(e["pressure"] is None for e in pens)
     assert art.anchors["L1.start"] == art.anchors["L2.start"]
     frames = [i for i in timeline(art.events) if "pen_id" in art.events[i - 1]]
     assert len(frames) == 2
@@ -159,6 +160,7 @@ def test_edit_later_span_preserves_initial_curve_and_pressure(tmp_path):
     )
     assert np.allclose(_controls(art.events[i])[0], c[0])
     assert np.allclose(_controls(art.events[i])[-1, -1], to)
+    plan["defaults"]["pressure"] = [0.55, 1, 0.55]
     plan["strokes"].append(
         {
             "id": "clip",

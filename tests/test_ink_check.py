@@ -154,7 +154,7 @@ def test_eye_interiors_are_saved_for_paint_and_nearby_locks_remain_required(tmp_
     report, _ = inspect(Drawing.load(tmp_path / "eyes.json"), guide)
     assert report["passed"] and report["detected"] == 2 and report["total"] == 1
     assert list(report["lines"]) == ["L1"]
-    assert report["eye_paint"]["left"]["L2"] == [
+    assert report["eye_paint"]["left"]["L2"][0] == [
         page["points"][str(k)] for k in page["lines"]["L2"]["points"]
     ]
     plan.update(base="eyes.json", strokes=[eye])
@@ -173,3 +173,20 @@ def test_eye_paint_needs_unique_identifiable_runs(tmp_path, eyes):
     plan["eye_paint"] = eyes
     with pytest.raises(ValueError, match="eye"):
         draw_plan(plan, tmp_path)
+
+
+def test_lower_lid_stays_mandatory_when_iris_shares_its_run(tmp_path):
+    plan, _ = parallel(tmp_path)
+    plan["eye_paint"] = {"left": [{"line": "L2", "keep": [[31, 14.5], [100, 14.5]]}]}
+    plan["strokes"][1] = {
+        "id": "lid",
+        "points": [[31, 14.5], [100, 14.5]],
+        "covers": ["L2"],
+        "priority": "new",
+    }
+    art, _ = draw_plan(plan, tmp_path)
+    report, _ = inspect(art, tmp_path / "rough.png")
+    assert report["passed"] and len(report["eye_paint"]["left"]["L2"]) == 2
+    plan["strokes"].pop()
+    art, _ = draw_plan(plan, tmp_path)
+    assert not inspect(art, tmp_path / "rough.png")[0]["passed"]
