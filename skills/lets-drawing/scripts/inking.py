@@ -198,6 +198,28 @@ def trace(rough, drawing, *, threshold=205, min_length=4, tolerance=0.85):
     return [line for _, line in sorted(candidates, key=lambda item: -item[0])]
 
 
+def underlay(
+    drawing, lines, *, opacity=0.30, color="#46536e", width=None, name="清書用下絵"
+):
+    """Place the cleaned rough in one step, independent of the artist's strokes."""
+    if width is None:
+        width = max(1, min(drawing.width, drawing.height) * 0.0019)
+    paths = [line.path for line in lines]
+    if not paths or width <= 0:
+        raise ValueError("A guide needs extracted curves and a positive width")
+    guide = drawing.layer(name, opacity=opacity)
+    guide._record(
+        "guide",
+        path=" ".join(paths),
+        guide_width=width,
+        color=color,
+        opacity=1,
+        blur=0,
+        erase=False,
+    )
+    return guide
+
+
 def line_map(rough, drawing, lines, output, *, start=0, end=None):
     image = Image.open(rough).convert("RGB").resize((drawing.width, drawing.height))
     pen = ImageDraw.Draw(image)

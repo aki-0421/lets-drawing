@@ -92,3 +92,39 @@ def test_anchor_check_and_mixed_colors_locate_a_leak(tmp_path):
     r = Regions(d, [line])
     parts = r.parts({"hair": [(11, 11), (11, 30)], "skin": [(30, 30)]})
     assert len(parts["hair"]) == 1 and parts["hair"] != parts["skin"]
+
+
+def test_clean_rough_is_a_single_faint_guide_then_hidden_for_psd(tmp_path):
+    from export import save_psd, timeline
+    from inking import underlay
+    from psd_tools import PSDImage
+
+    source = tmp_path / "guide.png"
+    rough = Image.new("L", (80, 80), 255)
+    pen = ImageDraw.Draw(rough)
+    pen.line([(12, 20), (65, 20)], fill=0)
+    pen.line([(12, 60), (65, 60)], fill=0)
+    rough.save(source)
+    d = Drawing(80, 80)
+    lines = trace(source, d)
+    d.stage("下絵")
+    guide = underlay(d, lines, width=4)
+    d.stage("清書")
+    ink = d.layer("主線")
+    lines[0].draw(ink, "#000", 4)
+    guide.set(visible=False)
+    d.save(tmp_path / "record.json")
+    source.unlink()
+    art = Drawing.load(tmp_path / "record.json")
+    offsets = timeline(art.events)
+    assert timeline(art.events, 180, {offsets[0]: 18}).count(offsets[0]) == 18
+    assert [art.events[i - 1]["op"] for i in offsets] == ["guide", "paint", "set"]
+    r = Renderer(art)
+    start = r.advance(offsets[0]).preview()
+    assert all(start.getpixel((40, y))[3] == pytest.approx(76, abs=1) for y in (20, 60))
+    assert r.advance(offsets[1]).preview().getpixel((40, 20))[3] == 255
+    assert r.advance().preview().getpixel((40, 60))[3] == 0
+    save_psd(r, tmp_path / "layers.psd")
+    psd = PSDImage.open(tmp_path / "layers.psd")
+    assert psd[0].opacity == 76 and not psd[0].visible
+    assert psd[0].name == "清書用下絵"

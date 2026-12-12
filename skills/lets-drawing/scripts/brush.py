@@ -105,9 +105,10 @@ def _color(value):
 
 def brush(event):
     paint = skia.Paint(AntiAlias=True)
-    if "width" in event and not event["pressure"]:
+    width = event.get("width", event.get("guide_width"))
+    if width is not None and not event.get("pressure"):
         paint.setStyle(skia.Paint.kStroke_Style)
-        paint.setStrokeWidth(event["width"])
+        paint.setStrokeWidth(width)
         paint.setStrokeCap(skia.Paint.kRound_Cap)
         paint.setStrokeJoin(skia.Paint.kRound_Join)
     color = event["color"]

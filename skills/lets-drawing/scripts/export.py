@@ -71,7 +71,7 @@ def timeline(events, frames=None, spans=None):
             if steps:
                 stages.append((weight, steps))
             weight, steps = event["weight"], []
-        elif event["op"] in ("paint", "set", "move"):
+        elif event["op"] in ("guide", "paint", "set", "move"):
             steps.append(i)
     if steps:
         stages.append((weight, steps))
@@ -81,12 +81,19 @@ def timeline(events, frames=None, spans=None):
     minimum = sum(spans.get(i, 1) for _, steps in stages for i in steps)
     remaining = max(0, (frames or minimum) - minimum)
     offsets = []
-    extras = _allocate(remaining, [weight for weight, _ in stages])
+    # Extra time belongs to the drawing, not to the initial static guide.
+    weights = [
+        weight if any(events[i - 1]["op"] != "guide" for i in steps) else 0
+        for weight, steps in stages
+    ]
+    extras = _allocate(remaining, weights) if any(weights) else [0] * len(stages)
     for (_, steps), extra in zip(stages, extras, strict=True):
         durations = [spans.get(i, 1) for i in steps]
-        for i, n, more in zip(
-            steps, durations, _allocate(extra, durations), strict=True
-        ):
+        stretch = [
+            0 if events[i - 1]["op"] == "guide" else spans.get(i, 1) for i in steps
+        ]
+        bonus = _allocate(extra, stretch) if extra else [0] * len(steps)
+        for i, n, more in zip(steps, durations, bonus, strict=True):
             offsets.extend([i] * (n + more))
     return offsets
 
@@ -116,6 +123,10 @@ def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
         i + 1: max(1, math.ceil(skia.PathMeasure(path, False).getLength() / travel))
         for i, path in r.centers.items()
     }
+    # Show the complete underlay briefly before the first ink stroke.
+    for i, event in enumerate(drawing.events, 1):
+        if event["op"] == "guide":
+            spans[i] = max(1, round(fps * 0.6))
     offsets = timeline(drawing.events, frames, spans)
     if frames is not None and len(offsets) > frames:
         print(f"Extended to {len(offsets)} drawing frames to preserve all strokes.")

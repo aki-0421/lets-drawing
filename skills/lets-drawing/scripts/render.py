@@ -126,7 +126,7 @@ class Renderer:
         self.bounds = {}
         self.cursor = 0
         for index, e in enumerate(drawing.events):
-            if e["op"] != "paint":
+            if e["op"] not in ("paint", "guide"):
                 continue
             if "width" in e:
                 self.centers[index] = centerline(e)
@@ -134,7 +134,7 @@ class Renderer:
             else:
                 path = geometry(e)
             left, t, r, b = path.getBounds()
-            pad = 2 + (e.get("width", 0) + 4 * e["blur"]) * scale
+            pad = 2 + (e.get("width", e.get("guide_width", 0)) + 4 * e["blur"]) * scale
             box = intersect(
                 self.full,
                 (
@@ -174,7 +174,7 @@ class Renderer:
             return
         layer = self.layers[name]
         damage = layer.bounds
-        if op == "paint":
+        if op in ("paint", "guide"):
             path, damage = self.paths[index]
             canvas = layer.surface.getCanvas()
             if "mask" in event:
