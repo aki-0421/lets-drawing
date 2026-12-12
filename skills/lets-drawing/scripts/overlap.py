@@ -16,8 +16,9 @@ def _controls(event):
 def _pieces(curve, pressure, visible):
     # Parameter t is not proportional to length. Preserve the original
     # pressure position instead of restarting the taper at each cut.
-    ts, _, lengths = samples(curve)
-    lengths /= lengths[-1]
+    if pressure is not None:
+        ts, _, lengths = samples(curve)
+        lengths /= lengths[-1]
     for a, b in visible:
         if b - a < 1e-6:
             continue

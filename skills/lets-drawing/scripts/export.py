@@ -7,6 +7,7 @@ from pathlib import Path
 
 import imageio_ffmpeg
 import skia
+from ink_timeline import pen_previews
 from PIL import Image, ImageCms
 from psd_tools import PSDImage
 from psd_tools.constants import BlendMode, Resource
@@ -117,6 +118,7 @@ def timeline(events, frames=None, spans=None):
 
 
 def playback(renderer, offsets):
+    renderer.pen_previews = pen_previews(renderer.drawing.events, renderer.scale)
     for end, run in itertools.groupby(offsets):
         count = sum(1 for _ in run)
         renderer.advance(end - 1)

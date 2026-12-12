@@ -151,6 +151,7 @@ class Renderer:
         self.destination = {}
         self.painted = {}
         self.centers = {}
+        self.pen_previews = {}
         self.bounds = {}
         self.cursor = 0
         for index, e in enumerate(drawing.events):
@@ -229,14 +230,19 @@ class Renderer:
         else:
             self._draw_path(layer, canvas, index, path, event)
 
-    def _draw_path(self, layer, canvas, index, path, event):
+    def _draw_path(self, layer, canvas, index, path, event, progress=None):
+        preview = self.pen_previews.get(index)
+        parts = preview.paths(self.cursor, progress) if preview else None
+        if parts is None:
+            parts = [(path, brush(event))]
         if "priority" not in event or "pen_id" not in event:
-            canvas.drawPath(path, brush(event))
+            for piece, paint in parts:
+                canvas.drawPath(piece, paint)
             return
         # Rasterize every reviewed stroke against transparent pixels first.
         # Otherwise Skia rounds coverage differently on already painted ink.
         _, box = self.paths[index]
-        if not box or path.isEmpty():
+        if not box or all(piece.isEmpty() for piece, _ in parts):
             return
         x, y, r, b = box
         tile = skia.Surface(r - x, b - y)
@@ -244,7 +250,8 @@ class Renderer:
         local.clear(0)
         local.translate(-x, -y)
         local.scale(self.scale, self.scale)
-        local.drawPath(path, brush(event))
+        for piece, paint in parts:
+            local.drawPath(piece, paint)
         canvas.save()
         canvas.resetMatrix()
         canvas.drawImage(tile.makeImageSnapshot(), x - layer.left, y - layer.top)
@@ -368,7 +375,10 @@ class Renderer:
             ),
             None,
         )
-        if self_cut:
+        if index in self.pen_previews:
+            # The movie preview splits and clips the entire sweep itself.
+            path = self.centers[index]
+        elif self_cut:
             from bezier import samples
             from overlap import _controls, _pieces
 
@@ -382,7 +392,7 @@ class Renderer:
                 path.addPath(stroke_path(part, centerline(part)))
         else:
             path = stroke_path(event, self.centers[index], progress)
-        self._draw_path(layer, canvas, index, path, event)
+        self._draw_path(layer, canvas, index, path, event, progress)
         self.dirty = union(self.dirty, box)
         frame = self.snapshot()
         canvas.save()
