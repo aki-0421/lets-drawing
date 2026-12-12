@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import batch
 import cleanup
 import merge
+import objects
 import points
 import pose_refs
 from drawing import Drawing
@@ -117,12 +118,15 @@ def main():
                 type=float,
                 help="target seconds excluding intro and hold, extended to show every stroke",
             )
+    objects.register(sub)
     merge.register(sub)
     pose_refs.register(sub)
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
     args = parser.parse_args()
+    if args.command == "sheet":
+        return objects.sheet(args)
     if args.command == "merge":
         return merge.merge_file(args)
     if args.command == "pose-refs":
