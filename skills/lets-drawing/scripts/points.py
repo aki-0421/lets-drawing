@@ -8,6 +8,7 @@ import numpy as np
 from drawing import Drawing
 from linework import continuations, detect, simplify
 from PIL import Image, ImageDraw, ImageFont
+from turns import corners
 
 
 def read_rough(path, threshold):
@@ -51,6 +52,7 @@ def candidates(alpha, box, step=5, tolerance=0.55, *, tone=None, threshold=205):
         if selected:
             lines[f"L{number}"] = {
                 "points": selected,
+                "corners": corners(raw),
                 "partial": len(selected) != len(points),
                 "box": [
                     *np.floor(raw.min(axis=0)).astype(int).tolist(),
@@ -76,6 +78,10 @@ def line_map(view, coords, lines, box, zoom):
                 fill=colors[i % len(colors)],
                 width=2,
             )
+        for turn in line["corners"]:
+            x, y = turn["at"]
+            u, v = (x - box[0]) * zoom, (y - box[1]) * zoom
+            draw.ellipse((u - 6, v - 6, u + 6, v + 6), outline="#e94011", width=2)
         tags[name] = pts[len(pts) // 2]
     return labels(view, tags, box, zoom, "#233653")
 
@@ -175,7 +181,7 @@ def suggest(args):
             {
                 key: np.asarray([coords[str(i)] for i in row["points"]])
                 for key, row in lines.items()
-                if not row["partial"]
+                if not row["partial"] and not row["corners"]
             }
         ),
         "threshold": args.threshold,

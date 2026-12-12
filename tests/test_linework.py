@@ -232,3 +232,47 @@ def test_reviewed_continuation_is_one_pen_action_with_two_checked_runs(tmp_path)
         connect(detect(lens()))
     with pytest.raises(ValueError, match="continuation"):
         connect([a, b + [0, 7]])
+
+
+def test_abrupt_bend_is_rejected_before_render_and_both_segments_are_required(
+    tmp_path, monkeypatch
+):
+    import json
+    import sys
+
+    import pytest
+    from batch import draw_plan
+    from ink_check import inspect
+    from main import main
+    from turns import SharpTurn
+
+    im = Image.new("L", (104, 64))
+    ImageDraw.Draw(im).line((8, 55, 54, 15, 94, 15), 255)
+    plan, page = reviewed(tmp_path, np.asarray(im))
+    assert len(page["lines"]) == 1
+    (bend,) = page["lines"]["L1"]["corners"]
+    assert np.linalg.norm(np.subtract(bend["at"], [54, 15])) < 2
+    file = tmp_path / "plan.json"
+    file.write_text(json.dumps(plan))
+    folder = tmp_path / "batch"
+    monkeypatch.setattr(sys, "argv", ["main", "batch", str(file), "-o", str(folder)])
+    with pytest.raises(SharpTurn, match="L1"):
+        main()
+    assert json.loads((folder / "turns.json").read_text())["segments"] == 2
+    assert not (folder / "ink.json").exists()
+    part = plan["strokes"][0]
+    part["segment"] = 0
+    art, _ = draw_plan(plan, tmp_path)
+    assert not inspect(art, tmp_path / "rough.png")[0]["passed"]
+    plan["strokes"].append(dict(part, id="next", segment=1))
+    art, _ = draw_plan(plan, tmp_path)
+    assert art.anchors["L1.end"] == art.anchors["next.start"]
+    assert inspect(art, tmp_path / "rough.png")[0]["passed"]
+
+
+def test_smooth_tight_arcs_are_not_concentrated_turns():
+    from turns import corners
+
+    for radius in (4, 9, 24):
+        t = np.linspace(0, np.pi, 90)
+        assert not corners(np.column_stack((radius * np.cos(t), radius * np.sin(t))))

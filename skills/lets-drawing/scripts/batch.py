@@ -16,6 +16,7 @@ from overlap import _controls, trim
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
+from turns import SharpTurn, segment
 
 
 def _start(art, alpha, digest, threshold):
@@ -126,6 +127,8 @@ def _contact(art, ref, pages, page):
 def _selection(item, page, runs):
     if sum(k in item for k in ("line", "lines", "points")) != 1:
         raise ValueError("Use one of line, lines or points per pen action")
+    if "segment" in item and "line" not in item:
+        raise ValueError("Select a segment of one line")
     if "points" in item:
         return item["points"]
     keys = item["lines"] if "lines" in item else [item["line"]]
@@ -145,10 +148,13 @@ def _selection(item, page, runs):
         chosen = [page["points"][str(k)] for k in row["points"]]
         if not np.allclose(raw[[0, -1]], [chosen[0], chosen[-1]], atol=0.001):
             raise ValueError(f"Stale selection {name}. Run suggest again")
-        paths.append(raw)
+        paths.append(segment(raw, name, item.get("segment")))
     # Recover the full subpixel evidence after the artist has selected the
     # runs. Filter across joins once, without pinning interior junctions.
-    p = stabilize_points(connect(paths), 2.3)
+    joined = connect(paths)
+    if len(paths) > 1:
+        segment(joined, item["id"])
+    p = stabilize_points(joined, 2.3)
     if item.get("reverse"):
         p = p[::-1]
     return p.round(3).tolist()
@@ -208,6 +214,7 @@ def _stroke(art, item, pages, default_page, runs):
             rejected = None
         else:
             _check_chord(points, pages)
+            segment(np.asarray(points, dtype=float), name)
             if "fit_error" in item:
                 spans, errors = fit_run(points, item["fit_error"])
                 rejected = None
@@ -218,6 +225,8 @@ def _stroke(art, item, pages, default_page, runs):
                 spans = curve[None]
                 if rejected is None and errors.max() > 1:
                     spans, errors = fit_run(points)
+    except SharpTurn:
+        raise
     except ValueError as exc:
         raise ValueError(f"Stroke {name}: {exc}") from exc
     layer_name = item["layer"]
@@ -247,6 +256,8 @@ def _stroke(art, item, pages, default_page, runs):
     art.events[-1]["priority"] = item["priority"]
     if "line" in item:
         art.events[-1]["rough_line"] = item["line"]
+        if "segment" in item:
+            art.events[-1]["segment"] = item["segment"]
     if "lines" in item:
         art.events[-1]["rough_lines"] = item["lines"]
     if "covers" in item:
@@ -290,6 +301,7 @@ def _stroke(art, item, pages, default_page, runs):
         "count": len(points),
         "line": item.get("line"),
         "lines": item.get("lines"),
+        "segment": item.get("segment"),
         "spans": len(spans),
         "contacts": contacts,
         "trims": cuts,
@@ -421,6 +433,7 @@ def batch(args):
                 "anchors.png",
                 "fit.json",
                 "conflicts.json",
+                "turns.json",
             )
         }
         for f in sources
@@ -428,6 +441,12 @@ def batch(args):
         raise ValueError("Use a new output folder for each batch")
     try:
         art, report = draw_plan(plan, root, args.merge)
+    except SharpTurn as exc:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "turns.json").write_text(
+            json.dumps(exc.report, indent=2), encoding="utf-8"
+        )
+        raise
     except Conflict as exc:
         out.mkdir(parents=True, exist_ok=True)
         (out / "conflicts.json").write_text(
