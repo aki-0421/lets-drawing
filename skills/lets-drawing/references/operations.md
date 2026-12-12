@@ -1,0 +1,50 @@
+# 作画と再生の操作
+
+`S` はインストールされた本スキルの絶対パス。シェルの作業場所は作品フォルダ。パスが相対指定ならシェルの現在位置が基準になる。作画用の Python は自分で作成した信頼できるものだけ実行する。スクリプトは通常の Python と同じ権限で実行される。
+
+## 最小例
+
+`art.py` のトップレベルに `art` を定義する。座標の単位は原寸 px で左上原点。どの例も同梱の起動スクリプト経由で実行できる。
+
+```python
+from drawing import Drawing, linear, radial
+
+art = Drawing(640, 800)
+art.stage("線画", weight=3)
+ink = art.layer("髪・線")
+curve = "M130 545 C70 260 440 70 515 225 Q300 270 130 545 Z"
+ink.stroke(curve, "#512d45", 4, pressure=[1, 1.2, .75, .9, 1])
+art.stage("ベタ")
+hair = art.layer("髪", below=ink)
+hair.fill(curve, "#ed95ab")
+art.stage("影と光", weight=4)
+shadow = art.layer("髪・投影", clip=hair, mode="multiply", opacity=.57)
+shadow.fill("M100 550 Q210 250 420 230 L460 600 Z", "#bd719a")
+shadow.stroke("M140 514Q225 310 362 260", "#000", 36, erase=True, opacity=.5, blur=13)
+glow = art.layer("髪・反射", clip=hair, mode="screen", opacity=.5)
+glow.wash(linear((100, 450), (300, 295), "#87abff", "#87abff00"))
+glow.ellipse(290, 245, 75, 18, radial((290, 245), 75, "#ffe4bd", "#ffe4bd00"))
+```
+
+- `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。
+- `art.layer("固有名")` は最上段に追加し、`below=既存の下地` はその直下に挿入。遅れて描く背景にも使う。普通のレイヤーはすべて下地にできる。`clip=下地` はその下地のクリップ列の一番上に自動配置。クリップした層をさらに下地にしない。
+- `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。描画モードは `normal multiply screen overlay soft_light hard_light darken lighten color_dodge color_burn`。
+- `stroke(SVGパス, 色, 太さ)` は丸端。筆圧指定時は経路長に沿って等間隔の倍率を補間する。抜きは `pressure=[.8,1,1,.75,.05]` など。一本の線に一回呼ぶ。`fill(SVGパス, 色)` は偶奇規則で穴も表現できる。`ellipse(中心x, 中心y, 半径x, 半径y, 色)`、`wash(色)` は楕円と全面塗り。
+- 各操作の `opacity=0..1` は一筆の濃さ、`blur=数値` はぼかしの σ、`erase=True` はそのレイヤーの透明度を削る。色は `#RRGGBB`、`#RRGGBBAA`、`linear(始点, 終点, 色1, 色2, ...)`、`radial(中心, 半径, 色1, 色2, ...)`。筆圧と不透明度を分ける。
+- `art = Drawing.load("final/art.json")` からの追記も可能。`art["髪"]` で既存層を取り出す。元の線や塗りを直すなら、レシピの該当の一筆を変更し、後続の塗り分けを再確認する。修正前の履歴は別名で残す。
+
+## 表示と書き出し
+
+```sh
+node "$S/scripts/run.mjs" preview art.py -o review/full.png --max-edge 1000 --paper '#ffffff'
+node "$S/scripts/run.mjs" preview art.py -o review/check.png --gray --mirror --max-edge 600
+node "$S/scripts/run.mjs" preview art.py -o review/face.png --crop 110 140 400 300 --zoom 2
+node "$S/scripts/run.mjs" preview art.py -o review/before.png --hide '髪・反射' --hide '髪・投影'
+node "$S/scripts/run.mjs" info art.py
+node "$S/scripts/run.mjs" export art.py -o final/art
+node "$S/scripts/run.mjs" timelapse final/art.json -o final/art.mp4 --fps 30 --seconds 45 --max-edge 1920
+```
+
+- 各コマンドは `.py` と履歴 `.json` の両方を読める。出力先は自動作成、同名ファイルは置き換わる。`export` は拡張子を付けない。PNG・PSD・JSON を同じ名前で保存する。PSD は各層のラスターデータを保持する。PSD 上の後編集は JSON には戻らない。
+- `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。プレビューの一時的な表示変更は履歴に混ざらない。
+- 動画は冒頭に完成1秒、末尾に完成3秒。透明部は白。秒数指定なしでは描画・表示変更・移動ごとに1フレーム。`--seconds` は本編のみの長さで、工程別の weight に応じて間引き・保持する。指定例は合計49秒。着彩が短ければ塗り工程の weight を増やす。全筆を見せる依頼では秒数指定を外す。
