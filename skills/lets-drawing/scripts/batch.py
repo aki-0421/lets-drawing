@@ -210,24 +210,27 @@ def _join(art, first, second, spec, parts, near):
     return cuts
 
 
-def _separate(art, mark, others):
-    if not isinstance(others, list) or not others:
-        raise ValueError("List the earlier strokes to keep separate")
-    for name in others:
-        prior = next((e for e in art.events if e.get("pen_id") == name), None)
-        if prior is None or prior is mark:
-            raise ValueError(f"Draw {name} before checking separate tips")
-        for piece in _visible(art, prior):
-            a, b = _controls(mark), _controls(piece)
-            p, q = (samples(c, 0.2)[1].astype(np.float32) for c in (a, b))
-            distance = cv2.batchDistance(p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1)[0]
-            if (
-                crossings(a, b)
-                or distance.min() <= (mark["width"] + prior["width"]) / 2
-            ):
-                raise ValueError(
-                    f"{name} / {mark['pen_id']}: redraw separate edges with a visible gap"
-                )
+def _separate(art, mark):
+    """Measure the two visible contours after any tip trims, before merging."""
+    for name in mark["separate"]:
+        prior = next(e for e in art.events if e.get("pen_id") == name)
+        gap = math.inf
+        for current in _visible(art, mark):
+            for piece in _visible(art, prior):
+                a, b = _controls(current), _controls(piece)
+                p, q = (samples(c, 0.2)[1].astype(np.float32) for c in (a, b))
+                distance = cv2.batchDistance(
+                    p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1
+                )[0]
+                clearance = float(distance.min()) - (mark["width"] + prior["width"]) / 2
+                if clearance <= 0 or crossings(a, b):
+                    raise ValueError(
+                        f"{name} / {mark['pen_id']}: redraw separate edges with a visible gap"
+                    )
+                gap = min(gap, clearance)
+        if not math.isfinite(gap):
+            raise ValueError(f"Cannot check separation from a hidden stroke {name}")
+        yield {"with": name, "gap": round(gap, 3)}
 
 
 def _selection(item, page, runs, junctions, tip):
@@ -593,14 +596,21 @@ def draw_plan(plan, root, allow_merge=False):
         fits.append(_stroke(art, item, pages, default, runs, shapes, junctions, tip))
         event = art.events[-1]
         if "separate" in item:
-            _separate(art, event, item["separate"])
+            others = item["separate"]
+            if not isinstance(others, list) or not others:
+                raise ValueError("List the earlier strokes to keep separate")
+            for name in others:
+                if name not in engine.marks and name not in waiting:
+                    raise ValueError(f"Draw {name} before checking separate tips")
+            event["separate"] = others
         if "join" in item:
             spec = item["join"]
-            other = waiting.pop(spec["with"], None)
-            if other is None:
+            previous = waiting.pop(spec["with"], None)
+            if previous is None:
                 raise ValueError(
                     "Choose an earlier, unpaired stroke in this batch for join"
                 )
+            other, other_fit = previous
             near = (
                 _resolve(
                     spec["near"],
@@ -614,10 +624,14 @@ def draw_plan(plan, root, allow_merge=False):
             )
             cuts = _join(art, other, event, spec, plan.get("join_parts", {}), near)
             fits[-1]["trims"].extend(cuts)
+            if "separate" in other:
+                other_fit["separate"] = list(_separate(art, other))
             merged.extend(engine.stroke(other, allow_merge, pending, lift=event))
         elif item["id"] in paired:
-            waiting[item["id"]] = event
+            waiting[item["id"]] = event, fits[-1]
             continue
+        if "separate" in event:
+            fits[-1]["separate"] = list(_separate(art, event))
         merged.extend(engine.stroke(event, allow_merge, pending))
     if waiting:
         raise ValueError(f"Missing second stroke for {sorted(waiting)}")

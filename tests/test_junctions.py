@@ -279,3 +279,48 @@ def test_reverse_fold_fails_before_output_but_gentle_s_survives(tmp_path, monkey
         )
         assert not (out / "ink.json").exists()
         points.reverse()
+
+
+def test_separation_survives_a_saved_batch_and_protects_both_edges(tmp_path):
+    from cleanup import repair
+    from drawing import Drawing
+
+    plan = tip_plan(
+        tmp_path, [[15, 21], [95, 21]], [[15, 24], [95, 24]], separate=["a"]
+    )
+    art, report = draw_plan(plan, tmp_path)
+    assert report["fits"][-1]["separate"] == [{"with": "a", "gap": 1.0}]
+    path = tmp_path / "separate.json"
+    art.save(path)
+    replay = Drawing.load(path)
+    for i, mark in enumerate(replay.events):
+        if "pen_id" in mark:
+            with pytest.raises(ValueError, match="Keep separate edges"):
+                repair(replay, [{"kind": "duplicate", "stroke": i}], 4)
+
+
+def test_approaching_curves_remain_separate_even_when_sweeps_cross(tmp_path):
+    from bezier import crossings
+    from overlap import _controls
+
+    plan = tip_plan(
+        tmp_path,
+        [[10, 10], [44, 20], [90, 30]],
+        [[10, 40], [45, 38], [90, 34]],
+        separate=["a"],
+    )
+    art, _ = draw_plan(plan, tmp_path)
+    a, b = (e for e in art.events if "pen_id" in e)
+    assert not crossings(_controls(a), _controls(b))
+    assert crossings(_controls(a["motion"]), _controls(b["motion"]))
+    assert "trims" not in b
+    plan["strokes"][1].pop("separate")
+    plan["strokes"][1]["join"] = {"with": "a", "part": "locks"}
+    plan["strokes"][1]["layer"] = "side"
+    with pytest.raises(ValueError, match="join_parts"):
+        draw_plan(plan, tmp_path)
+    plan["join_parts"] = {"locks": ["hair", "side"]}
+    art, report = draw_plan(plan, tmp_path)
+    end = art.anchors["a.end"]
+    assert end == art.anchors["b.end"] and end[0] > 90
+    assert all(c["tip"] == end for c in report["fits"][-1]["trims"])

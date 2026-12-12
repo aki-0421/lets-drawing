@@ -317,6 +317,7 @@ def repair(art, issues, radius):
     removed = {issue["stroke"] for issue in issues if issue["kind"] == "duplicate"}
     contacts = {c["on"] for e in art.events for c in e.get("contacts", [])}
     contacts.update(cut["back"] for e in art.events for cut in e.get("trims", []))
+    separate = {name for e in art.events for name in e.get("separate", [])}
     bridges = defaultdict(list)
     for issue in issues:
         kind = issue["kind"]
@@ -326,6 +327,8 @@ def repair(art, issues, radius):
             )
         i = issue["stroke"]
         e = art.events[i]
+        if e.get("separate") or e.get("pen_id") in separate:
+            raise ValueError("Keep separate edges apart. Revise the pair in its batch")
         if issue.get("other") in removed or (i in removed and kind != "duplicate"):
             raise ValueError(
                 "Repair duplicates first, then inspect the remaining lines again"
