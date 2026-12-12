@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from bezier import fit_run, samples
 from drawing import Drawing
-from linework import detect
+from linework import detect, simplify
 from merge import layer_names
 from overlap import _controls
 from PIL import Image, ImageDraw
@@ -120,7 +120,16 @@ def inspect(art, rough, tolerance=2, corrections=None):
     raw = {f"L{i}": p for i, p in enumerate(detect(alpha), 1)}
     if not raw:
         raise ValueError("No lines detected in the rough")
+    eye_paint = {}
     targets = raw.copy()
+    for side, ids in guide.get("eye_paint", {}).items():
+        eye_paint[side] = {}
+        for key in ids:
+            if key not in targets:
+                raise ValueError(f"Unknown or repeated eye detail {key}")
+            eye_paint[side][key] = simplify(targets.pop(key)).round(3).tolist()
+    if not targets:
+        raise ValueError("No contours left for the ink check")
     if corrections is not None:
         _correct(targets, corrections, source, gray.size)
     keys = list(targets)
@@ -128,6 +137,9 @@ def inspect(art, rough, tolerance=2, corrections=None):
     marks = defaultdict(list)
     overlay = Image.fromarray(255 - alpha // 2).convert("RGB")
     pen = ImageDraw.Draw(overlay)
+    for ids in eye_paint.values():
+        for key in ids:
+            pen.point(list(map(tuple, raw[key])), fill="#da8a00")
     for name, key, path in _visible(art):
         if key is None:
             key = _nearest_run(path, keys, bounds, targets)
@@ -182,6 +194,8 @@ def inspect(art, rough, tolerance=2, corrections=None):
         "source": source,
         "threshold": threshold,
         "tolerance": tolerance,
+        "detected": len(raw),
+        "eye_paint": eye_paint,
         "total": len(rows),
         "matched": len(rows) - len({item["line"] for item in issues}),
         "missing": sum(r["missing"] for r in rows.values()),

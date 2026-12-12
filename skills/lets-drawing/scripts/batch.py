@@ -51,6 +51,39 @@ def _start(art, alpha, digest, threshold):
     )
 
 
+def _eye_paint(art, plan, pages):
+    guide = next(e for e in art.events if e["op"] == "guide")
+    current = guide.get("eye_paint", {})
+    eyes = plan.get("eye_paint", current)
+    if not isinstance(eyes, dict) or not set(eyes) <= {"left", "right"}:
+        raise ValueError("Use left and right for eye_paint, as seen on the canvas")
+    if current and eyes != current:
+        raise ValueError("Keep the same eye_paint selection across batches")
+    deferred = set()
+    for ids in eyes.values():
+        if not isinstance(ids, list) or not all(isinstance(k, str) for k in ids):
+            raise ValueError("List the eye detail line IDs for each side")
+        for key in ids:
+            if key in deferred:
+                raise ValueError(f"Repeated eye detail {key}")
+            if not current and not any(
+                key in p.get("lines", {}) for p in pages.values()
+            ):
+                raise ValueError(f"Unknown eye detail {key}. Include the full page")
+            deferred.add(key)
+    if deferred:
+        guide["eye_paint"] = eyes
+        for item in [*art.events, *plan["strokes"]]:
+            covered = {
+                item.get("line"),
+                item.get("rough_line"),
+                *item.get("covers", []),
+                *item.get("lines", []),
+            }
+            if covered & deferred:
+                raise ValueError("Keep eye_paint details out of the ink strokes")
+
+
 def _resolve(ref, pages, anchors, page):
     if isinstance(ref, list):
         if len(ref) != 2 or not all(math.isfinite(v) for v in ref):
@@ -261,6 +294,7 @@ def draw_plan(plan, root, allow_merge=False):
             raise ValueError("Use the same threshold for the page and the plan")
     default = next(iter(pages)) if len(pages) == 1 else None
     _start(art, alpha, digest, threshold)
+    _eye_paint(art, plan, pages)
     old = set(art.anchors)
     for key, ref in plan.get("anchors", {}).items():
         if key in art.anchors:

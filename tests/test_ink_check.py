@@ -140,3 +140,36 @@ def test_overwrite_and_wrong_rough_are_rejected(tmp_path, monkeypatch):
     Image.new("L", (140, 52), 255).save(guide)
     with pytest.raises(ValueError, match="source"):
         inspect(art, guide)
+
+
+def test_eye_interiors_are_saved_for_paint_and_nearby_locks_remain_required(tmp_path):
+    from drawing import Drawing
+
+    plan, page = parallel(tmp_path)
+    eye = plan["strokes"].pop()
+    guide = tmp_path / "rough.png"
+    plan["eye_paint"] = {"left": ["L2"]}
+    art, _ = draw_plan(plan, tmp_path)
+    art.save(tmp_path / "eyes.json")
+    report, _ = inspect(Drawing.load(tmp_path / "eyes.json"), guide)
+    assert report["passed"] and report["detected"] == 2 and report["total"] == 1
+    assert list(report["lines"]) == ["L1"]
+    assert report["eye_paint"]["left"]["L2"] == [
+        page["points"][str(k)] for k in page["lines"]["L2"]["points"]
+    ]
+    plan.update(base="eyes.json", strokes=[eye])
+    del plan["eye_paint"]
+    with pytest.raises(ValueError, match="eye_paint"):
+        draw_plan(plan, tmp_path)
+    art["ink"].set(visible=False)
+    assert inspect(art, guide)[0]["issues"][0]["line"] == "L1"
+
+
+@pytest.mark.parametrize(
+    "eyes", [{"left": ["L1"], "right": ["L1"]}, {"face": ["L1"]}, {"right": ["L99"]}]
+)
+def test_eye_paint_needs_unique_identifiable_runs(tmp_path, eyes):
+    plan, _ = parallel(tmp_path)
+    plan["eye_paint"] = eyes
+    with pytest.raises(ValueError, match="eye"):
+        draw_plan(plan, tmp_path)
