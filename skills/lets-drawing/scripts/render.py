@@ -3,10 +3,9 @@
 import math
 
 import skia
-from PIL import Image
-
 from brush import brush, geometry
 from drawing import MODES
+from PIL import Image
 
 # A clipping stack is blended against the base's straight RGB. Apply its
 # coverage just once after blending, even at partially transparent edges.
@@ -49,8 +48,8 @@ def union(a, b):
 
 
 def intersect(a, b):
-    l, t, r, btm = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
-    return (l, t, r, btm) if l < r and t < btm else None
+    left, t, r, btm = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    return (left, t, r, btm) if left < r and t < btm else None
 
 
 class RasterLayer:
@@ -126,12 +125,12 @@ class Renderer:
             if e["op"] != "paint":
                 continue
             path = geometry(e)
-            l, t, r, b = path.getBounds()
+            left, t, r, b = path.getBounds()
             pad = 2 + (e.get("width", 0) + 4 * e["blur"]) * scale
             box = intersect(
                 self.full,
                 (
-                    math.floor(l * scale - pad),
+                    math.floor(left * scale - pad),
                     math.floor(t * scale - pad),
                     math.ceil(r * scale + pad),
                     math.ceil(b * scale + pad),

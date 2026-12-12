@@ -83,20 +83,20 @@ class Layer:
         ):
             raise ValueError("Use at least two nonnegative pressure samples")
         self._paint(
-            dict(path=path, width=_positive(width), pressure=pressure), color, **style
+            {"path": path, "width": _positive(width), "pressure": pressure},
+            color,
+            **style,
         )
 
     def fill(self, path, color, **style):
-        self._paint(dict(path=path), color, **style)
+        self._paint({"path": path}, color, **style)
 
     def ellipse(self, cx, cy, rx, ry, color, **style):
-        self._paint(
-            dict(ellipse=[cx, cy, _positive(rx), _positive(ry)]), color, **style
-        )
+        self._paint({"ellipse": [cx, cy, _positive(rx), _positive(ry)]}, color, **style)
 
     def wash(self, color, **style):
         self._paint(
-            dict(rect=[0, 0, self.drawing.width, self.drawing.height]), color, **style
+            {"rect": [0, 0, self.drawing.width, self.drawing.height]}, color, **style
         )
 
 
@@ -110,7 +110,7 @@ class Drawing:
         self._layers = {}
 
     def stage(self, name, weight=1):
-        self.events.append(dict(op="stage", name=name, weight=_positive(weight)))
+        self.events.append({"op": "stage", "name": name, "weight": _positive(weight)})
 
     def _base(self, layer):
         if layer is None:
@@ -146,7 +146,12 @@ class Drawing:
         return self._layers[name]
 
     def save(self, file):
-        data = dict(version=1, width=self.width, height=self.height, events=self.events)
+        data = {
+            "version": 1,
+            "width": self.width,
+            "height": self.height,
+            "events": self.events,
+        }
         Path(file).write_text(
             json.dumps(
                 data, ensure_ascii=False, allow_nan=False, separators=(",", ":")

@@ -1,0 +1,7 @@
+skia-python==144.1
+fonttools==4.69.1
+numpy==2.5.5
+pillow==13.0.0
+psd-tools==1.28.0
+opencv-contrib-python-headless==5.1.0.95
+imageio-ffmpeg==0.8.2

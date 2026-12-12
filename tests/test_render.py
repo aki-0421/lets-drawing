@@ -1,7 +1,6 @@
 import pytest
-from PIL import ImageChops
-
 from drawing import Drawing, linear, radial
+from PIL import ImageChops
 from render import Renderer
 
 
@@ -24,10 +23,10 @@ def test_clip_is_a_stack_and_base_alpha_is_applied_once():
 
 def test_pressure_and_eraser():
     d = Drawing(120, 60)
-    l = d.layer("ink")
-    l.stroke("M10 20 Q60 20 110 20", "#123456", 14, pressure=[0, 1, 0])
-    l.stroke("M10 40 C30 40 90 40 110 40", "#000", 10)
-    l.ellipse(60, 40, 4, 4, "#000", erase=True)
+    layer = d.layer("ink")
+    layer.stroke("M10 20 Q60 20 110 20", "#123456", 14, pressure=[0, 1, 0])
+    layer.stroke("M10 40 C30 40 90 40 110 40", "#000", 10)
+    layer.ellipse(60, 40, 4, 4, "#000", erase=True)
     a = Renderer(d).advance().preview().getchannel("A")
     assert a.getpixel((13, 24)) == a.getpixel((60, 40)) == 0
     assert a.getpixel((60, 24)) == a.getpixel((30, 40)) == 255

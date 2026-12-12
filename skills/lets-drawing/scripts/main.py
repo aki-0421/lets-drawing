@@ -1,0 +1,145 @@
+"""Run a trusted drawing recipe or replay its portable history."""
+
+import argparse
+import json
+import runpy
+import sys
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from drawing import Drawing
+from export import save_movie, save_psd
+from PIL import Image, ImageOps
+from render import Renderer
+
+
+def read_source(path):
+    if path.suffix == ".json":
+        return Drawing.load(path)
+    if path.suffix != ".py":
+        raise ValueError("Expected a trusted .py recipe or a .json history")
+    sys.path.insert(1, str(path.resolve().parent))
+    art = runpy.run_path(str(path)).get("art")
+    if not isinstance(art, Drawing):
+        raise ValueError("Define art = Drawing(width, height) in the recipe")
+    return art
+
+
+def preview(art, args):
+    renderer = Renderer(art, hidden=args.hide).advance(args.until)
+    unknown = set(args.hide) - set(renderer.layers)
+    if unknown:
+        raise ValueError(f"Unknown layers: {sorted(unknown)}")
+    image = renderer.preview()
+    if args.crop:
+        x, y, w, h = args.crop
+        image = image.crop((x, y, x + w, y + h))
+    if args.paper:
+        bg = Image.new("RGBA", image.size, args.paper)
+        image = Image.alpha_composite(bg, image)
+    if args.gray:
+        gray = ImageOps.grayscale(image).convert("RGBA")
+        gray.putalpha(image.getchannel("A"))
+        image = gray
+    if args.mirror:
+        image = ImageOps.mirror(image)
+    scale = args.zoom or 1
+    if args.max_edge:
+        scale = min(1, args.max_edge / max(image.size))
+    if scale != 1:
+        image = image.resize(
+            tuple(max(1, round(n * scale)) for n in image.size),
+            Image.Resampling.LANCZOS,
+        )
+    return image
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for action in ["info", "preview", "export", "timelapse"]:
+        cmd = sub.add_parser(action)
+        cmd.add_argument(
+            "source", type=Path, help="trusted .py file or saved .json history"
+        )
+        if action != "info":
+            cmd.add_argument(
+                "-o",
+                "--out",
+                type=Path,
+                required=True,
+                help="output stem for export, file otherwise",
+            )
+        if action == "preview":
+            cmd.add_argument("--until", type=int, help="number of events to replay")
+            cmd.add_argument("--hide", action="append", default=[])
+            cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+            cmd.add_argument("--paper", help="temporary background color")
+            cmd.add_argument("--gray", action="store_true")
+            cmd.add_argument("--mirror", action="store_true")
+            size = cmd.add_mutually_exclusive_group()
+            size.add_argument("--zoom", type=float)
+            size.add_argument("--max-edge", type=int)
+        if action == "timelapse":
+            cmd.add_argument("--fps", type=int, default=12)
+            cmd.add_argument("--max-edge", type=int, default=1920)
+            cmd.add_argument(
+                "--seconds",
+                type=float,
+                help="duration of drawing portion, excluding intro and hold",
+            )
+    args = parser.parse_args()
+    art = read_source(args.source)
+    if args.command == "info":
+        print(
+            json.dumps(
+                {
+                    "canvas": [art.width, art.height],
+                    "events": len(art.events),
+                    "stages": [
+                        [i, e["name"]]
+                        for i, e in enumerate(art.events)
+                        if e["op"] == "stage"
+                    ],
+                    "marks": Counter(
+                        e["layer"] for e in art.events if e["op"] == "paint"
+                    ),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+
+    out = args.out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent) as folder:
+        tmp = Path(folder)
+        if args.command == "export":
+            renderer = Renderer(art).advance()
+            renderer.preview().save(tmp / "art.png")
+            art.save(tmp / "art.json")
+            save_psd(renderer, tmp / "art.psd")
+            for ext in ("json", "png", "psd"):
+                target = Path(f"{out}.{ext}")
+                (tmp / f"art.{ext}").replace(target)
+                print(target)
+        else:
+            ext = ".png" if args.command == "preview" else ".mp4"
+            if out.suffix.lower() != ext:
+                parser.error(f"{args.command} output must end in {ext}")
+            file = tmp / out.name
+            if args.command == "preview":
+                preview(art, args).save(file)
+            else:
+                w, h, count = save_movie(
+                    art, file, fps=args.fps, edge=args.max_edge, seconds=args.seconds
+                )
+                print(f"{w}x{h}, {count} frames at {args.fps} fps")
+            file.replace(out)
+            print(out)
+
+
+if __name__ == "__main__":
+    main()
