@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
-from bezier import fit_stroke
+from bezier import has_loop, reviewed_fit
 from brush import centerline
 from curves import path_data, sample_path, smooth_path, stabilize_points
 from PIL import Image, ImageDraw
@@ -96,6 +96,7 @@ def _shake(points, radius):
 
 def inspect_strokes(events, names, gap, radius):
     strokes = []
+    trimmed = {cut["back"]: cut["pieces"] for e in events for cut in e.get("trims", [])}
     for i, e in enumerate(events):
         if (
             e["op"] == "paint"
@@ -105,7 +106,8 @@ def inspect_strokes(events, names, gap, radius):
             and not e.get("on_mask")
             and e["opacity"]
         ):
-            strokes.append(Stroke(i, e["width"], sample_path(centerline(e))))
+            for piece in trimmed.get(e.get("pen_id"), [e]):
+                strokes.append(Stroke(i, e["width"], sample_path(centerline(piece))))
     # A tile index keeps each check local even on dense line art.
     grid = defaultdict(set)
 
@@ -285,6 +287,8 @@ def _join_cubic(art, mark, issue):
         curve[:2] += target - curve[0]
     else:
         curve[2:] += target - curve[3]
+    if has_loop(np.round(curve, 3)):
+        raise ValueError(f"Moving {key} would create a loop. Reselect the points")
     art.anchors[key] = target.tolist()
     mark["path"] = path_data(curve[None])
     if mark.get("pressure"):
@@ -302,6 +306,7 @@ def repair(art, issues, radius):
         )
     removed = {issue["stroke"] for issue in issues if issue["kind"] == "duplicate"}
     contacts = {c["on"] for e in art.events for c in e.get("contacts", [])}
+    contacts.update(cut["back"] for e in art.events for cut in e.get("trims", []))
     bridges = defaultdict(list)
     for issue in issues:
         kind = issue["kind"]
@@ -315,7 +320,11 @@ def repair(art, issues, radius):
             raise ValueError(
                 "Repair duplicates first, then inspect the remaining lines again"
             )
-        if e.get("pen_id") in contacts or (kind == "duplicate" and "edge" in e):
+        if (
+            e.get("trims")
+            or e.get("pen_id") in contacts
+            or (kind == "duplicate" and "edge" in e)
+        ):
             raise ValueError(
                 "Correct the foreground contour in its batch and refit dependent strokes"
             )
@@ -325,7 +334,7 @@ def repair(art, issues, radius):
         if kind == "jitter":
             points = sample_path(centerline(e))
             if "pen_id" in e:
-                curve, _ = fit_stroke(stabilize_points(points, radius))
+                curve, _, _ = reviewed_fit(stabilize_points(points, radius), outlier=0)
                 e["path"] = path_data(curve[None])
             else:
                 e["path"] = smooth_path(points, stabilize=radius)

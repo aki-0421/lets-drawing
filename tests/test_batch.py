@@ -177,3 +177,154 @@ def test_fix_updates_free_end_without_introducing_a_second_stroke(
     assert art.anchors["lock.end"] == [63, 70] and art.anchors["lock.start"] == [10, 50]
     assert art.events[-1]["path"].count("C") == 1
     assert art.events[-1]["path"].endswith("63.000,70.000")
+
+
+def test_trim_on_front_pen_up_keeps_other_ink_and_original_history(
+    tmp_path, monkeypatch
+):
+    from render import Renderer, rgba
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"s": "page/points.json"},
+        "stage": "arm",
+        "defaults": {"width": 3},
+        "strokes": [
+            {
+                "id": "arm",
+                "layer": "skin",
+                "points": [[50, 4], [50, 100]],
+                "pressure": None,
+            },
+            {
+                "id": "other",
+                "layer": "skin",
+                "points": [[30, 85], [80, 85]],
+                "pressure": None,
+            },
+            {
+                "id": "sleeve",
+                "layer": "cloth",
+                "points": [[0, 60], [110, 60]],
+                "pressure": None,
+                "trim": [{"back": "arm", "hide": "end"}],
+            },
+        ],
+        "finish": True,
+    }
+    art, r = draw_plan(plan, tmp_path)
+    assert art.anchors["arm.end"] == [50, 60]
+    assert len(r["fits"][-1]["trims"]) == 1
+    before = next(i for i, e in enumerate(art.events) if e.get("pen_id") == "sleeve")
+    renderer = Renderer(art, hidden=["清書用下絵"]).advance(before)
+    assert renderer.preview().getpixel((50, 75))[3] > 225
+    assert rgba(renderer.in_progress(0.5)).getpixel((50, 75))[3] > 225
+    im = renderer.advance().preview()
+    assert im.getpixel((50, 75))[3] == 0
+    assert im.getpixel((50, 85))[3] > 225
+    assert im.getpixel((50, 59))[3] > 225
+    assert im.getpixel((50, 60))[3] > 225
+    art.save(tmp_path / "trimmed.json")
+    assert (
+        im.tobytes()
+        == Renderer(Drawing.load(tmp_path / "trimmed.json"))
+        .advance()
+        .preview()
+        .tobytes()
+    )
+
+
+def test_middle_trim_between_two_front_strokes_is_one_original_action(
+    tmp_path, monkeypatch
+):
+    from render import Renderer
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"s": "page/points.json"},
+        "stage": "hand",
+        "finish": True,
+        "strokes": [
+            {"id": "fruit", "layer": "ink", "points": [[10, 40], [70, 50], [130, 40]]},
+            {"id": "left", "layer": "ink", "points": [[40, 30], [40, 80]]},
+            {
+                "id": "right",
+                "layer": "ink",
+                "points": [[100, 30], [100, 80]],
+                "trim": [{"back": "fruit", "hide": "between", "with": "left"}],
+            },
+        ],
+    }
+    art, r = draw_plan(plan, tmp_path)
+    cut = r["fits"][-1]["trims"][0]
+    assert len(cut["joins"]) == 2
+    assert len(cut["visible"]) == 2
+    assert len([e for e in art.events if "width" in e]) == 3
+    im = Renderer(art).advance().preview()
+    assert im.getpixel((70, 50))[3] == 0
+    assert im.getpixel((20, 43))[3] > 0
+    assert im.getpixel((120, 43))[3] > 0
+
+
+def test_trim_across_batches_keeps_multiple_visible_portions(tmp_path, monkeypatch):
+    from render import Renderer
+
+    page(tmp_path, monkeypatch)
+    plan = {
+        "rough": "rough.png",
+        "pages": {"a": "page/points.json"},
+        "stage": "back",
+        "defaults": {"layer": "ink", "width": 4, "pressure": [0.5, 1, 0.5]},
+        "strokes": [{"id": "rear", "points": [[5, 50], [155, 50]]}],
+    }
+    art, _ = draw_plan(plan, tmp_path)
+    art.save(tmp_path / "rear.json")
+    plan.update(
+        base="rear.json",
+        stage="front",
+        finish=True,
+        strokes=[
+            {
+                "id": f"arc{i}",
+                "points": [[x, 65], [x + 16, 35], [x + 32, 65]],
+                "trim": [{"back": "rear", "hide": "between"}],
+            }
+            for i, x in enumerate((20, 90))
+        ],
+    )
+    result, report = draw_plan(plan, tmp_path)
+    assert len(report["fits"][-1]["trims"][0]["visible"]) == 3
+    r = Renderer(result).advance()
+    im = r.preview()
+    assert all(im.getpixel((x, 50))[3] == 0 for x in (36, 106))
+    assert all(im.getpixel((x, 50))[3] > 150 for x in (14, 64, 144))
+    plan["strokes"][0]["points"] = [[10, 85], [140, 87]]
+    with pytest.raises(ValueError, match="crossings"):
+        draw_plan(plan, tmp_path)
+
+
+def test_loop_fails_before_writing_any_batch_output(tmp_path, monkeypatch):
+    import numpy as np
+    from bezier import evaluate
+
+    page(tmp_path, monkeypatch)
+    c = np.array([(15, 5), (160, 150), (-50, 150), (80, 5)])
+    plan = {
+        "rough": "rough.png",
+        "pages": {"a": "page/points.json"},
+        "stage": "reject",
+        "strokes": [
+            {
+                "id": "loop",
+                "layer": "ink",
+                "points": evaluate(c, np.linspace(0, 1, 21)).tolist(),
+            }
+        ],
+    }
+    spec = tmp_path / "bad.json"
+    spec.write_text(json.dumps(plan))
+    with pytest.raises(ValueError, match="Stroke loop: Loop"):
+        command(monkeypatch, "batch", spec, "-o", tmp_path / "reject")
+    assert not (tmp_path / "reject/ink.json").exists()

@@ -29,3 +29,27 @@ def test_two_or_three_points_do_not_invent_a_wobble():
         fit_stroke([(0, 0), (0, 0), (1, 1)])
     with pytest.raises(ValueError, match="distinct"):
         fit_stroke([(0, 0), (5, 5), (0, 0)])
+
+
+def test_exclude_isolated_outlier_never_an_endpoint():
+    from bezier import reviewed_fit
+
+    samples = [[x, 20 if x != 35 else 48] for x in range(0, 80, 5)]
+    c, errors, dropped = reviewed_fit(samples)
+    assert dropped == 7
+    assert np.allclose(c[:, 1], 20)
+    assert errors[7] == pytest.approx(28)
+    assert reviewed_fit(samples, outlier=0)[2] is None
+
+
+def test_rejects_self_crossing_and_collinear_reversal():
+    from bezier import has_loop, reviewed_fit
+
+    looping = np.array([[0, 0], [200, 200], [-100, 200], [100, 0]], dtype=float)
+    assert has_loop(looping)
+    assert has_loop(np.array([[0, 0], [200, 0], [-100, 0], [100, 0]], dtype=float))
+    assert not has_loop(
+        np.array([[0, 0], [100, 100], [150, -100], [250, 0]], dtype=float)
+    )
+    with pytest.raises(ValueError, match="Loop"):
+        reviewed_fit(evaluate(looping, np.linspace(0, 1, 24)), outlier=0)

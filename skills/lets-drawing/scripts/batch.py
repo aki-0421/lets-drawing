@@ -7,10 +7,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from bezier import fit_stroke, nearest_on_curve
+from bezier import nearest_on_curve, reviewed_fit
 from brush import centerline
 from curves import path_data
 from drawing import Drawing
+from overlap import trim
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
@@ -79,6 +80,7 @@ def _stroke(art, item, pages, default_page):
     if (
         not isinstance(name, str)
         or not name
+        or any(e.get("pen_id") == name for e in art.events)
         or any(name + side in art.anchors for side in (".start", ".end"))
     ):
         raise ValueError(f"Each stroke needs a unique id: {name!r}")
@@ -95,7 +97,12 @@ def _stroke(art, item, pages, default_page):
             points.append(xy)
         else:
             points.append(_resolve(ref, pages, art.anchors, page))
-    curve, errors = fit_stroke(points, item.get("smoothing", 0.00015))
+    try:
+        curve, errors, rejected = reviewed_fit(
+            points, item.get("smoothing", 0.00015), item.get("outlier", 4)
+        )
+    except ValueError as exc:
+        raise ValueError(f"Stroke {name}: {exc}") from exc
     layer_name = item["layer"]
     front = next((art[c["front"]] for c in contacts if c["front"] != layer_name), None)
     try:
@@ -126,12 +133,32 @@ def _stroke(art, item, pages, default_page):
         art.events[-1]["edge"] = item["edge"]
     art.anchors[name + ".start"] = points[0]
     art.anchors[name + ".end"] = points[-1]
+    cuts = []
+    for spec in item.get("trim", []):
+        near = (
+            _resolve(spec["near"], pages, art.anchors, page) if "near" in spec else None
+        )
+        cuts.append(trim(art, art.events[-1], spec, near))
+    excluded = []
+    if rejected is not None:
+        excluded = [
+            {
+                "candidate": refs[rejected],
+                "at": points[rejected],
+                "distance": round(float(errors[rejected]), 3),
+            }
+        ]
+        errors[rejected] = 0
     peak = int(np.argmax(errors))
     return {
         "id": name,
         "count": len(points),
         "contacts": contacts,
-        "rms": round(float(np.sqrt(np.mean(errors**2))), 3),
+        "trims": cuts,
+        "excluded": excluded,
+        "rms": round(
+            float(np.sqrt(np.sum(errors**2) / (len(errors) - len(excluded)))), 3
+        ),
         "max": round(float(errors[peak]), 3),
         "at": points[peak],
         "candidate": refs[peak],
@@ -232,6 +259,9 @@ def batch(args):
     renderer = Renderer(art).advance()
     order = {layer.name: i for i, layer in enumerate(renderer.stack())}
     for event in art.events:
+        for cut in event.get("trims", []):
+            if order[cut["layer"]] > order[event["layer"]]:
+                raise ValueError(f"Place {event['layer']} in front of {cut['layer']}")
         for c in event.get("contacts", []):
             if order[c["front"]] < order[event["layer"]]:
                 raise ValueError(
@@ -254,6 +284,11 @@ def batch(args):
     checks = ink.copy()
     pen = ImageDraw.Draw(checks)
     for fit in report["fits"]:
+        for omission in fit["excluded"]:
+            x, y = omission["at"]
+            a, b = (x - box[0]) * zoom, (y - box[1]) * zoom
+            pen.line((a - 6, b - 6, a + 6, b + 6), fill="#bb2688", width=2)
+            pen.line((a - 6, b + 6, a + 6, b - 6), fill="#bb2688", width=2)
         if fit["max"] > args.tolerance:
             x, y = fit["at"]
             a, b = (x - box[0]) * zoom, (y - box[1]) * zoom

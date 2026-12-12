@@ -88,3 +88,109 @@ def nearest_on_curve(curve, point):
     )
     candidates = evaluate(curve, t)
     return candidates[np.argmin(np.linalg.norm(candidates - point, axis=1))]
+
+
+def has_loop(curve):
+    """Analytically test for P(t) = P(u), with distinct t,u in [0,1]."""
+    p, q, r, s = np.asarray(curve, dtype=float)
+    if np.linalg.norm(p - s) < 0.001:
+        return True
+    a, b, c = s - 3 * r + 3 * q - p, 3 * (p - 2 * q + r), 3 * (q - p)
+    # Factor out (t-u). The remaining vector equation is linear in
+    # t*t+t*u+u*u and t+u, including for intersections between samples.
+    system = np.column_stack((a, b))
+    if np.linalg.matrix_rank(system) == 2:
+        square, total = np.linalg.solve(system, -c)
+        disc = 4 * square - 3 * total**2
+        if disc < 0:
+            return False
+        root = np.sqrt(disc)
+        return bool(total - root >= -1e-9 and total + root <= 2 + 1e-9)
+    # Collinear controls can double back over the same part of a line.
+    axis = (s - p) / np.linalg.norm(s - p)
+    if np.max(np.abs((curve - p) @ np.array([-axis[1], axis[0]]))) > 1e-6:
+        return False
+    speed = np.polynomial.Polynomial([c @ axis, 2 * b @ axis, 3 * a @ axis])
+    samples = [0.0, 1.0, *(v for v in speed.deriv().roots() if 0 < v < 1)]
+    return min(speed(x) for x in samples) < -1e-7
+
+
+def reviewed_fit(points, smoothing=0.00015, outlier=4):
+    """Exclude at most one isolated, unsupported internal sample per stroke."""
+    p = np.asarray(points, dtype=float)
+    curve, errors = fit_stroke(p, smoothing)
+    excluded = None
+    if outlier and len(p) >= 6 and errors.max() >= outlier * 0.5:
+        best = float("inf")
+        for i in range(1, len(p) - 1):
+            if np.linalg.norm(p[i - 1] - p[i + 1]) < 0.001:
+                continue
+            other = np.delete(p, i, axis=0)
+            trial, remaining = fit_stroke(other, smoothing)
+            distance = float(np.linalg.norm(nearest_on_curve(trial, p[i]) - p[i]))
+            rms = float(np.sqrt(np.mean(remaining**2)))
+            if (
+                distance > max(outlier, 5 * rms, 2 * remaining.max())
+                and rms < 0.45 * np.sqrt(np.mean(errors**2))
+                and rms < best
+                and not has_loop(trial)
+            ):
+                best = rms
+                excluded = i
+                chosen = trial, np.insert(remaining, i, distance)
+        if excluded is not None:
+            curve, errors = chosen
+    if has_loop(np.round(curve, 3)):
+        raise ValueError(
+            "Loop or self-intersection. Recheck sample order or use separate open arcs"
+        )
+    return curve, errors, excluded
+
+
+def derivative(c, t):
+    return 3 * (
+        (1 - t) ** 2 * (c[1] - c[0])
+        + 2 * (1 - t) * t * (c[2] - c[1])
+        + t * t * (c[3] - c[2])
+    )
+
+
+def subcurve(c, left, right):
+    """Exact restriction to a parameter interval, retaining both tangents."""
+    p, q = evaluate(c, np.array([left, right]))
+    scale = (right - left) / 3
+    return np.array(
+        [p, p + scale * derivative(c, left), q - scale * derivative(c, right), q]
+    )
+
+
+def crossings(c, d):
+    """Find crossing parameters on c, then refine the two curves jointly."""
+    grid = np.linspace(0, 1, 129)
+    a, b = evaluate(c, grid), evaluate(d, grid)
+    low, high = np.minimum(a[1:], a[:-1]), np.maximum(a[1:], a[:-1])
+    other_low, other_high = np.minimum(b[1:], b[:-1]), np.maximum(b[1:], b[:-1])
+    candidates = np.all(
+        (low[:, None] <= other_high + 0.2) & (high[:, None] >= other_low - 0.2), axis=2
+    )
+    result = []
+    for i, j in np.argwhere(candidates):
+        t, u = (i + 0.5) / 128, (j + 0.5) / 128
+        for _ in range(10):
+            delta = evaluate(c, np.array([t]))[0] - evaluate(d, np.array([u]))[0]
+            if np.linalg.norm(delta) < 1e-6:
+                if (
+                    -1e-8 <= t <= 1 + 1e-8
+                    and -1e-8 <= u <= 1 + 1e-8
+                    and all(abs(k - t) > 1e-5 for k in result)
+                ):
+                    result.append(float(np.clip(t, 0, 1)))
+                break
+            jac = np.column_stack((derivative(c, t), -derivative(d, u)))
+            if abs(np.linalg.det(jac)) < 1e-9:
+                break
+            step = np.linalg.solve(jac, delta)
+            t, u = t - step[0], u - step[1]
+            if not (-0.1 <= t <= 1.1 and -0.1 <= u <= 1.1):
+                break
+    return sorted(result)

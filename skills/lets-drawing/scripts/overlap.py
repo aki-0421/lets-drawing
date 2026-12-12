@@ -1,0 +1,111 @@
+"""Resolve model-selected foreground occlusions without erasing nearby strokes."""
+
+import numpy as np
+from bezier import crossings, evaluate, subcurve
+from brush import centerline
+from curves import path_data
+
+
+def _controls(event):
+    return np.asarray([tuple(p) for p in centerline(event).getPoints(4)], dtype=float)
+
+
+def _pieces(curve, pressure, visible):
+    # Parameter t is not proportional to length. Preserve the original
+    # pressure position instead of restarting the taper at each cut.
+    ts = np.linspace(0, 1, 257)
+    lengths = np.r_[
+        0, np.cumsum(np.linalg.norm(np.diff(evaluate(curve, ts), axis=0), axis=1))
+    ]
+    lengths /= lengths[-1]
+    for a, b in visible:
+        if b - a < 1e-6:
+            continue
+        c = subcurve(curve, a, b)
+        if np.linalg.norm(c[-1] - c[0]) < 0.01:
+            continue
+        profile = None
+        if pressure is not None:
+            x, y = np.interp([a, b], ts, lengths)
+            profile = (
+                np.interp(
+                    np.linspace(x, y, 33), np.linspace(0, 1, len(pressure)), pressure
+                )
+                .round(5)
+                .tolist()
+            )
+        yield {"path": path_data(c[None]), "pressure": profile}
+
+
+def trim(art, front, spec, near=None):
+    marks = {e["pen_id"]: e for e in art.events if "pen_id" in e}
+    name = spec["back"]
+    if name not in marks or name == front["pen_id"]:
+        raise ValueError(f"Draw the complete rear stroke {name} first")
+    back = marks[name]
+    curve = _controls(back)
+    mode = spec["hide"]
+    hits = crossings(curve, _controls(front)) if mode != "all" else []
+    if "with" in spec:
+        previous = marks.get(spec["with"])
+        if mode != "between" or not previous or not hits:
+            raise ValueError("Use with for two different crossing front strokes")
+        earlier = crossings(curve, _controls(previous))
+        if not earlier:
+            raise ValueError(f"{name} does not cross {spec['with']}")
+        hits = sorted(earlier + hits)
+    if mode == "all":
+        a, b = 0.0, 1.0
+    elif mode == "between" and len(hits) == 2:
+        a, b = hits
+    elif mode in ("start", "end") and hits and (len(hits) == 1 or near is not None):
+        if near is not None:
+            hit = hits[
+                np.argmin(
+                    np.linalg.norm(evaluate(curve, np.asarray(hits)) - near, axis=1)
+                )
+            ]
+        else:
+            hit = hits[0]
+        a, b = (0.0, hit) if mode == "start" else (hit, 1.0)
+    else:
+        raise ValueError(
+            f"{front['pen_id']} / {name}: {len(hits)} crossings for {mode}. Check points or choose near"
+        )
+    if b - a < 1e-6:
+        raise ValueError("Empty trim interval. Choose a visible crossing")
+    visible = [[0.0, 1.0]]
+    for e in art.events:
+        for earlier in e.get("trims", []):
+            if earlier["back"] == name:
+                visible = earlier["visible"]
+    kept = []
+    for start, end in visible:
+        if start < a:
+            kept.append([start, min(a, end)])
+        if b < end:
+            kept.append([max(b, start), end])
+    if kept == visible:
+        raise ValueError(f"{name} already hidden there")
+    joins = {}
+    for i, t in enumerate(v for v in (a, b) if 0 < v < 1):
+        key = f"{name}.{front['pen_id']}.{i}"
+        xy = np.round(evaluate(curve, np.array([t]))[0], 3).tolist()
+        joins[key] = art.anchors[key] = xy
+    for side in (".start", ".end"):
+        art.anchors.pop(name + side, None)
+    if kept:
+        ends = evaluate(curve, np.array([kept[0][0], kept[-1][1]]))
+        art.anchors[name + ".start"], art.anchors[name + ".end"] = np.round(
+            ends, 3
+        ).tolist()
+    change = {
+        "back": name,
+        "layer": back["layer"],
+        "hidden": [a, b],
+        "visible": kept,
+        "joins": joins,
+        "pieces": list(_pieces(curve, back["pressure"], kept)),
+    }
+    front.setdefault("trims", []).append(change)
+    return {key: value for key, value in change.items() if key != "pieces"}

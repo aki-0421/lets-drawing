@@ -191,6 +191,8 @@ class Renderer:
         self.layers = {}
         self.bases = []
         self.paths = {}
+        self.pen_indices = {}
+        self.painted = {}
         self.centers = {}
         self.bounds = {}
         self.cursor = 0
@@ -239,6 +241,47 @@ class Renderer:
                     break
         self.bases.insert(pos, layer)
 
+    def _paint(self, layer, index, event):
+        path, _ = self.paths[index]
+        canvas = layer.paint_target(event).getCanvas()
+        if "mask" in event:
+            alpha = Image.open(BytesIO(base64.b64decode(event["mask"])))
+            mask = skia.Image.fromarray(
+                np.asarray(alpha), colorType=skia.ColorType.kAlpha_8_ColorType
+            )
+            canvas.drawImage(
+                mask,
+                *event["rect"][:2],
+                skia.SamplingOptions(skia.FilterMode.kLinear),
+                brush(event),
+            )
+        else:
+            canvas.drawPath(path, brush(event))
+
+    def _trim(self, cuts):
+        # Only the referenced back stroke changes. Rebuild its layer with
+        # exact surviving cubic intervals, preserving unrelated crossing ink.
+        touched = set()
+        for cut in cuts:
+            index = self.pen_indices[cut["back"]]
+            original = self.drawing.events[index]
+            path = skia.Path()
+            for interval in cut["pieces"]:
+                part = {**original, **interval}
+                path.addPath(stroke_path(part, centerline(part)))
+            _, box = self.paths[index]
+            self.paths[index] = path, box
+            self.dirty = union(self.dirty, box)
+            touched.add(original["layer"])
+        for name in touched:
+            layer = self.layers[name]
+            layer.surface.getCanvas().clear(0)
+            layer.masked = None
+            for index in self.painted[name]:
+                event = self.drawing.events[index]
+                if not event.get("on_mask"):
+                    self._paint(layer, index, event)
+
     def _apply(self, index, event):
         op = event["op"]
         if op == "stage":
@@ -256,21 +299,13 @@ class Renderer:
         layer = self.layers[name]
         damage = layer.bounds
         if op in ("paint", "guide"):
-            path, damage = self.paths[index]
-            canvas = layer.paint_target(event).getCanvas()
-            if "mask" in event:
-                alpha = Image.open(BytesIO(base64.b64decode(event["mask"])))
-                mask = skia.Image.fromarray(
-                    np.asarray(alpha), colorType=skia.ColorType.kAlpha_8_ColorType
-                )
-                canvas.drawImage(
-                    mask,
-                    *event["rect"][:2],
-                    skia.SamplingOptions(skia.FilterMode.kLinear),
-                    brush(event),
-                )
-            else:
-                canvas.drawPath(path, brush(event))
+            _, damage = self.paths[index]
+            self._paint(layer, index, event)
+            self.painted.setdefault(name, []).append(index)
+            if "pen_id" in event:
+                self.pen_indices[event["pen_id"]] = index
+            if event.get("trims"):
+                self._trim(event["trims"])
         elif op == "move":
             self.bases.remove(layer)
             self._insert(layer, event["below"])
