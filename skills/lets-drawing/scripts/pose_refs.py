@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from string import ascii_uppercase
 
+from flat_guide import FLAT_PROMPT
 from PIL import Image
 
 
@@ -43,6 +44,11 @@ def register(sub):
     )
     cmd.add_argument("--settings", type=Path, nargs="+", default=[])
     cmd.add_argument("--poses", type=Path, nargs="+", required=True)
+    cmd.add_argument(
+        "--prompt",
+        action="store_true",
+        help="include the flat-color generation instruction",
+    )
 
 
 def prepare(args):
@@ -50,4 +56,10 @@ def prepare(args):
         rows = attachments(args.settings, args.poses)
     except (OSError, ValueError) as exc:
         raise SystemExit(f"pose-refs: {exc}") from exc
+    if args.prompt:
+        for row in rows:
+            row["prompt"] = (
+                "指定の人物と衣装のみ。無地の白背景。最後の画像は姿勢と画角だけの参考。"
+                + FLAT_PROMPT
+            )
     print(json.dumps(rows, ensure_ascii=False, indent=2))

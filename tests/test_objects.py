@@ -67,6 +67,8 @@ def test_sheet_places_both_planes_in_character_coordinates(monkeypatch, tmp_path
     ]
     assert Image.open(out / "001/sprite.png").size == (60, 30)
     assert Image.open(out / "002/guide.png").size == (100, 80)
+    assert Image.open(out / "001/flat.png").getpixel((40, 38)) == (0, 0, 255, 255)
+    assert Image.open(out / "001/guide.png").getpixel((40, 38))[3] == 0
     preview = Image.open(out / "placement.png")
     assert preview.getpixel((15, 40)) == (0, 0, 255, 255)
     assert preview.getpixel((55, 40)) == (255, 0, 0, 255)
@@ -331,6 +333,7 @@ def test_prepare_requests_groups_by_family_after_character(monkeypatch, tmp_path
     requests = json.loads((out / "requests.json").read_text(encoding="utf-8"))
     assert [row["family"] for row in requests] == ["葉", "花"]
     assert all(row["input"]["transparent_background"] for row in requests)
+    assert all("フラット" in row["input"]["prompt"] for row in requests)
     assert requests[0]["input"]["referenced_image_paths"] == [
         str(out / "character.png")
     ]

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 import batch
 import cleanup
+import flat_guide
 import ink_check
 import merge
 import objects
@@ -165,6 +166,7 @@ def main():
     objects.register(sub)
     merge.register(sub)
     pose_refs.register(sub)
+    flat_guide.register(sub)
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
@@ -178,6 +180,8 @@ def main():
         return merge.merge_file(args)
     if args.command == "pose-refs":
         return pose_refs.prepare(args)
+    if args.command == "flat-guide":
+        return flat_guide.prepare(args)
     if args.command == "suggest":
         return points.suggest(args)
     if args.command == "ink-check":

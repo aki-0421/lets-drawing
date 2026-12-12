@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from drawing import Drawing
+from flat_guide import FLAT_PROMPT, outlines
 from PIL import Image, ImageOps
 from points import crop_box
 from render import Renderer
@@ -159,12 +160,13 @@ def _requests(plan, root, out, destination):
             refs.append(str(ref))
         prompt = (
             f"「{family['name']}」の素材だけの透過スプライトシートを1枚。"
-            f"添付1は完成済みの人物（{image.width}×{image.height}px）。線の太さ、画風、視点、光の向きの基準。"
+            f"添付1は完成済みの人物（{image.width}×{image.height}px）。線の太さ、画風、視点だけの基準。"
             "人物は描かない。追加の添付があれば物の形と意匠の資料として使う。"
             f"{cols}列×{rows}段の等分グリッド。{subjects}。空きマスは透明。"
             "用途の座標は完成画面での位置。シートでは各マスの中央に独立した物を一つ。全体が収まり、上下左右に十分な透明余白。"
-            "清書のための読みやすい暗い線。色、影、背景、床、枠線、文字、番号は入れない。"
+            "背景、床、枠線、文字、番号は入れない。"
             + family.get("brief", "")
+            + FLAT_PROMPT
         )
         requests.append(
             {
@@ -200,7 +202,8 @@ def _prepare(plan, root, out, destination):
             folder = Path(f"{len(entries) + 1:03d}")
             (out / folder).mkdir()
             sprite.save(out / folder / "sprite.png")
-            guide.save(out / folder / "guide.png")
+            guide.save(out / folder / "flat.png")
+            outlines(guide).save(out / folder / "guide.png")
             planes[item["plane"]].alpha_composite(guide)
             entries.append(
                 {
