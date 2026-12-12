@@ -12,6 +12,7 @@ import batch
 import cleanup
 import flat_guide
 import ink_check
+import light_guide
 import merge
 import objects
 import points
@@ -167,6 +168,7 @@ def main():
     merge.register(sub)
     pose_refs.register(sub)
     flat_guide.register(sub)
+    light_guide.register(sub)
     points.register(sub)
     batch.register(sub)
     cleanup.register(sub)
@@ -182,6 +184,8 @@ def main():
         return pose_refs.prepare(args)
     if args.command == "flat-guide":
         return flat_guide.prepare(args)
+    if args.command == "light-guide":
+        return light_guide.prepare(args)
     if args.command == "suggest":
         return points.suggest(args)
     if args.command == "ink-check":
