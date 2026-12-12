@@ -1,6 +1,7 @@
 """Layer-preserving PSD and streamed H.264 export."""
 
 import itertools
+import math
 import subprocess
 from pathlib import Path
 
@@ -50,11 +51,21 @@ def save_psd(renderer, target):
         record.write(f)
 
 
-def timeline(events, frames=None):
-    """Return exclusive history offsets, distributing optional time by stage."""
+def _allocate(count, weights):
+    """Proportionally distribute whole frames without cumulative drift."""
+    total = sum(weights)
+    cumulative = previous = 0
+    for weight in weights:
+        cumulative += weight
+        end = round(count * cumulative / total)
+        yield end - previous
+        previous = end
+
+
+def timeline(events, frames=None, spans=None):
+    """Plan frame offsets, reserving a complete exposure for every action."""
     stages = []
-    weight = 1
-    steps = []
+    weight, steps = 1, []
     for i, event in enumerate(events, 1):
         if event["op"] == "stage":
             if steps:
@@ -66,29 +77,48 @@ def timeline(events, frames=None):
         stages.append((weight, steps))
     if not stages:
         raise ValueError("Cannot replay an empty drawing")
-    if frames is None:
-        return [step for _, steps in stages for step in steps]
-    if frames < len(stages):
-        raise ValueError("Allow at least one frame per stage")
-    total = sum(w for w, _ in stages)
-    result = []
-    cumulative = 0
-    for index, (weight, steps) in enumerate(stages, 1):
-        cumulative += weight
-        end = index + round((frames - len(stages)) * cumulative / total)
-        count = end - len(result)
-        for k in range(1, count + 1):
-            result.append(steps[(k * len(steps) - 1) // count])
-    return result
+    spans = spans or {}
+    minimum = sum(spans.get(i, 1) for _, steps in stages for i in steps)
+    remaining = max(0, (frames or minimum) - minimum)
+    offsets = []
+    extras = _allocate(remaining, [weight for weight, _ in stages])
+    for (_, steps), extra in zip(stages, extras, strict=True):
+        durations = [spans.get(i, 1) for i in steps]
+        for i, n, more in zip(
+            steps, durations, _allocate(extra, durations), strict=True
+        ):
+            offsets.extend([i] * (n + more))
+    return offsets
+
+
+def playback(renderer, offsets):
+    for end, run in itertools.groupby(offsets):
+        count = sum(1 for _ in run)
+        renderer.advance(end - 1)
+        if end - 1 in renderer.centers:
+            for k in range(1, count):
+                yield renderer.in_progress(k / count), 1
+            count = 1
+        yield renderer.advance(end).snapshot(), count
 
 
 def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
     if not 1 <= fps <= 60 or edge < 2:
         raise ValueError("Use fps 1..60 and max-edge >= 2")
     frames = None if seconds is None else round(seconds * fps)
-    offsets = timeline(drawing.events, frames)
+    if frames is not None and frames <= 0:
+        raise ValueError("Duration must be positive")
     scale = min(1, edge / max(drawing.width, drawing.height))
     r = Renderer(drawing, scale)
+    # A sweeping stroke takes several frames, without introducing pen lifts.
+    travel = max(drawing.width, drawing.height) / 6
+    spans = {
+        i + 1: max(1, math.ceil(skia.PathMeasure(path, False).getLength() / travel))
+        for i, path in r.centers.items()
+    }
+    offsets = timeline(drawing.events, frames, spans)
+    if frames is not None and len(offsets) > frames:
+        print(f"Extended to {len(offsets)} drawing frames to preserve all strokes.")
     # Pad to even dimensions without stretching the illustration.
     w, h = r.width + r.width % 2, r.height + r.height % 2
     frame = skia.Surface(w, h)
@@ -135,9 +165,9 @@ def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
     with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
         for _ in range(fps):
             proc.stdin.write(intro)
-        for end, run in itertools.groupby(offsets):
-            data = pixels(r.advance(end).snapshot())
-            for _ in run:
+        for snapshot, repeat in playback(r, offsets):
+            data = pixels(snapshot)
+            for _ in range(repeat):
                 proc.stdin.write(data)
         for _ in range(3 * fps):
             proc.stdin.write(data)

@@ -78,6 +78,10 @@ class Layer:
         )
 
     def stroke(self, path, color, width, *, pressure=None, **style):
+        if path.lower().count("m") != 1:
+            raise ValueError(
+                "Record each pen-down stroke separately with one move command"
+            )
         if pressure is not None and (
             len(pressure) < 2 or min(pressure) < 0 or max(pressure) == 0
         ):

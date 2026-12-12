@@ -6,7 +6,7 @@ from io import BytesIO
 
 import numpy as np
 import skia
-from brush import brush, geometry
+from brush import brush, centerline, geometry, stroke_path
 from drawing import MODES
 from PIL import Image
 
@@ -122,12 +122,17 @@ class Renderer:
         self.layers = {}
         self.bases = []
         self.paths = {}
+        self.centers = {}
         self.bounds = {}
         self.cursor = 0
         for index, e in enumerate(drawing.events):
             if e["op"] != "paint":
                 continue
-            path = geometry(e)
+            if "width" in e:
+                self.centers[index] = centerline(e)
+                path = stroke_path(e, self.centers[index])
+            else:
+                path = geometry(e)
             left, t, r, b = path.getBounds()
             pad = 2 + (e.get("width", 0) + 4 * e["blur"]) * scale
             box = intersect(
@@ -203,6 +208,36 @@ class Renderer:
             self._apply(self.cursor, self.drawing.events[self.cursor])
             self.cursor += 1
         return self
+
+    def in_progress(self, progress):
+        """Show a prefix of the current stroke without changing the history."""
+        index = self.cursor
+        if index not in self.centers or not 0 < progress < 1:
+            raise ValueError("Expected a partial pen stroke")
+        event = self.drawing.events[index]
+        layer = self.layers[event["layer"]]
+        _, box = self.paths[index]
+        if not box:
+            return self.snapshot()
+        left, top, right, bottom = box
+        x, y = left - layer.left, top - layer.top
+        # Undo just this rectangle after compositing the temporary prefix.
+        # Overpainting previous prefixes changes translucent ink and erasers.
+        bounds = skia.IRect.MakeXYWH(x, y, right - left, bottom - top)
+        original = layer.surface.makeImageSnapshot(bounds)
+        canvas = layer.surface.getCanvas()
+        path = stroke_path(event, self.centers[index], progress)
+        canvas.drawPath(path, brush(event))
+        self.dirty = union(self.dirty, box)
+        frame = self.snapshot()
+        canvas.save()
+        canvas.resetMatrix()
+        canvas.drawImage(
+            original, x, y, paint=skia.Paint(BlendMode=skia.BlendMode.kSrc)
+        )
+        canvas.restore()
+        self.dirty = box
+        return frame
 
     def snapshot(self):
         if self.dirty:

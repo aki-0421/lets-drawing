@@ -30,7 +30,7 @@ class _Pen:
         pass
 
 
-def _ribbon(path, width, pressure):
+def _ribbon(path, width, pressure, progress=1):
     # Interpolate pressure over arc length rather than over control points.
     measure = skia.PathMeasure(path, False, 4)
     outline = skia.Path()
@@ -42,7 +42,7 @@ def _ribbon(path, width, pressure):
         right = []
         for i in range(steps + 1):
             t = i / steps
-            u = t * (len(pressure) - 1)
+            u = t * progress * (len(pressure) - 1)
             j = min(int(u), len(pressure) - 2)
             radius = (
                 width * (pressure[j] + (pressure[j + 1] - pressure[j]) * (u - j)) / 2
@@ -65,6 +65,26 @@ def _ribbon(path, width, pressure):
     return outline
 
 
+def centerline(event):
+    pen = _Pen()
+    parse_path(event["path"], pen)
+    path = pen.path
+    if path.isEmpty() or not path.isFinite():
+        raise ValueError("Empty or non-finite path")
+    return path
+
+
+def stroke_path(event, path, progress=1):
+    if progress < 1:
+        measure = skia.PathMeasure(path, False, 4)
+        partial = skia.Path()
+        measure.getSegment(0, measure.getLength() * progress, partial, True)
+        path = partial
+    if event.get("pressure"):
+        return _ribbon(path, event["width"], event["pressure"], progress)
+    return path
+
+
 def geometry(event):
     path = skia.Path()
     if "ellipse" in event:
@@ -73,15 +93,8 @@ def geometry(event):
     elif "rect" in event:
         path.addRect(skia.Rect.MakeXYWH(*event["rect"]))
     else:
-        pen = _Pen()
-        parse_path(event["path"], pen)
-        path = pen.path
-        if path.isEmpty() or not path.isFinite():
-            raise ValueError("Empty or non-finite path")
-        if event.get("pressure"):
-            path = _ribbon(path, event["width"], event["pressure"])
-        elif "width" not in event:
-            path.setFillType(skia.PathFillType.kEvenOdd)
+        path = centerline(event)
+        path.setFillType(skia.PathFillType.kEvenOdd)
     return path
 
 

@@ -1,10 +1,10 @@
 import imageio_ffmpeg
 import pytest
 from drawing import MODES, Drawing
-from export import save_movie, save_psd, timeline
+from export import playback, save_movie, save_psd, timeline
 from psd_tools import PSDImage
 from psd_tools.constants import BlendMode
-from render import Renderer
+from render import Renderer, rgba
 
 
 def test_psd_preserves_native_clip_and_pixels(tmp_path):
@@ -37,9 +37,11 @@ def test_weighted_timeline_keeps_final_state():
     d.stage("paint", weight=3)
     layer.wash("#0000ff")
     assert timeline(d.events) == [*range(3, 11), 12]
-    assert timeline(d.events, 6) == [6, 10, 12, 12, 12, 12]
-    with pytest.raises(ValueError):
-        timeline(d.events, 1)
+    assert timeline(d.events, 1) == timeline(d.events)
+    stretched = timeline(d.events, 21)
+    assert len(stretched) == 21
+    assert stretched.count(12) == 10
+    assert sorted(set(stretched)) == timeline(d.events)
 
 
 def test_mp4_contains_intro_brush_order_and_hold(tmp_path):
@@ -75,3 +77,27 @@ def test_recomposite_native_layers_without_merged_preview(tmp_path, mode):
         assert recomposed.getpixel(pos) == pytest.approx(
             rendered.preview().getpixel(pos), abs=2
         )
+
+
+def test_pen_prefix_follows_curve_without_overpainting():
+    art = Drawing(120, 60)
+    ink = art.layer("curve")
+    ink.stroke(
+        "M10 10 Q60 90 110 10", "#ff3508", 8, pressure=[1, 1.3, 0.2], opacity=0.5
+    )
+    end = len(art.events)
+    offsets = timeline(art.events, 1, {end: 4})
+    assert offsets == [end] * 4
+    r = Renderer(art)
+    frames = [rgba(s) for s, _ in playback(r, offsets)]
+    assert frames[1].getpixel((57, 50))[3] > 100
+    assert frames[1].getpixel((94, 32))[3] == 0
+    assert frames[-1].tobytes() == Renderer(art).advance().preview().tobytes()
+    assert frames[0].getpixel((11, 11)) == frames[-1].getpixel((11, 11))
+    assert len(art.events) == end
+
+
+def test_pen_up_requires_new_action():
+    art = Drawing(30, 30)
+    with pytest.raises(ValueError, match="pen-down"):
+        art.layer("two").stroke("M1 1L10 1 M15 1L25 1", "#000", 2)

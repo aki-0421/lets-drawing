@@ -110,7 +110,7 @@ def main():
             cmd.add_argument(
                 "--seconds",
                 type=float,
-                help="duration of drawing portion, excluding intro and hold",
+                help="target seconds excluding intro and hold, extended to show every stroke",
             )
     args = parser.parse_args()
     art = read_source(args.source)
