@@ -13,16 +13,16 @@ art = Drawing(640, 800)
 art.stage("線画", weight=3)
 ink = art.layer("髪・線", folder="人物/線画")
 curve = "M130 545 C70 260 440 70 515 225 Q300 270 130 545 Z"
-ink.stroke(curve, "#512d45", 4, pressure=[1, 1.2, .75, .9, 1])
+ink.stroke(curve, "#512d45", 1.45)
 art.stage("ベタ")
 hair = art.layer("髪", below=ink, folder="人物/髪")
 hair.fill(curve, "#ed95ab")
 art.stage("影と光", weight=4)
-shadow = art.layer("髪・投影", clip=hair)
-shadow.stroke("M182 283 Q133 355 145 536", "#ce6588", 56, pressure=[.04, 1, .82, .12])
-shadow.mask("M178 298 Q163 352 168 436", 24, pressure=[1, .6, .04])
+shadow = art.layer("髪・投影", clip=hair, mode="multiply", opacity=.32)
+shadow.fill("M110 257 Q224 349 145 536 L90 559 Z", "#ce6588")
+shadow.mask("M178 298 Q163 352 168 436 L199 372 Z")
 glow = art.layer("髪・反射", clip=hair, mode="screen", opacity=.6)
-glow.stroke("M202 282 Q227 272 296 281", "#ffd7bb", 18, pressure=[.05, 1, .5, .08])
+glow.fill("M202 282 Q227 272 296 281 L281 295 Q246 282 202 282 Z", "#ffd7bb")
 ```
 
 - `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。
@@ -37,7 +37,7 @@ glow.stroke("M202 282 Q227 272 296 281", "#ffd7bb", 18, pressure=[.05, 1, .5, .0
 - `folder="人物/髪"` を下地に指定すると PSD の中に実際の階層を作る。フォルダーは通過モード。子の `clip=hair` にはフォルダーを指定しない。後から同じフォルダーの層を作るとその中の最上段に入る。層名は作品全体で一意にする。
 - 先に肌、髪、服、顔、線画、仕上げなど[重なりの順](painting.md)を決めて空の下地を下から作ると、筆順と分離できる。後から挿入する場合、`below` には上側のフォルダーの最下層を指定する。同じフォルダーが離れる順序では PSD を保存できないので、一組ずつ連続させる。
 - `layer.mask(path, width, pressure=[...])` でマスクに一筆入れて隠す。`width` を省くと閉じた範囲を隠す。`reveal=True` で戻す。濃度は `opacity`。元の色の筆と別々に編集できるので、房の影、艶の切れ目、服の柄の整理に使う。マスクも一筆ずつ再生される。
-- `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。標準の色影は通常合成で選び、効果を使うなら必要な狭い面で試す。グラデーションの操作は依頼がある場合に限る。
+- `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。色影は通常と乗算を比較し、影の形はクリップとマスクで調整する。グラデーションの操作は依頼がある場合に限る。
 
 ## 表示と書き出し
 
