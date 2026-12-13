@@ -42,7 +42,7 @@ node "$S/scripts/run.mjs" suggest concept/line.png --crop 210 120 320 310 --zoom
   "rough": "concept/line.png",
   "pages": {"f": "points/bangs/points.json"},
   "stage": "前髪の一房",
-  "defaults": {"layer": "髪線", "color": "#201d20", "width": 1.45, "pressure": null},
+  "defaults": {"layer": "髪線", "folder": "線画/髪", "color": "#201d20", "width": 1.45, "pressure": null},
   "strokes": [
     {"id": "left", "priority": "new", "points": ["L8#0", "L8#1", "L8#2", "L8#3"]},
     {"id": "right", "priority": "new", "points": ["L9#0", "L9#1", "L9#2", "L9#3"], "join": {"with": "left"}},
@@ -56,6 +56,7 @@ node "$S/scripts/run.mjs" suggest concept/line.png --crop 210 120 320 310 --zoom
 node "$S/scripts/run.mjs" batch bangs.json --crop 210 120 320 310 --zoom 4 -o ink/bangs
 ```
 
+- [工程別のレイヤーツリー](layers.md)に合わせて `folder` に `線画/髪` や `線画/衣装` を指定する。新規層の既定は `線画` の直下。層名は部位を区別できる名前にし、既存の層に描き足す場合は元の所属を保つ。
 - ファイルのパスは計画ファイルの場所を基準にする。最初のバッチはラフの原寸で開始し、不透明度30%の下絵を配置する。レイヤー順を先に決めるなら同じサイズで空の下地と線画層を作り、`art.save("base.json")` で保存して `"base":"base.json"` を指定。後続の計画では `"base":"ink/bangs/ink.json"` のように直前の履歴を指定する。別の出力先を使い、最後だけ `"finish":true` で下絵を隠す。バッチごとに `stage` を決め、配列の順に描く。
 - 複数ページをまたぐ場合は `"f:L8#2"` のようにページ名を付ける。または行の `page` に既定ページを指定。筆IDと端点名は作品内で一意にする。`@id.start`、`@id.end` は切り戻した後の端点を参照する。
 - `points` は選んだ順に一筆で描く。確認済みの線全体は `line`、同じ流れの複数の断片は `lines` で指定し、逆方向なら `"reverse":true`。折れで分かれた `L8.0` と `L8.1` などは別々の筆で描く。
@@ -82,11 +83,11 @@ node "$S/scripts/run.mjs" batch bangs.json --crop 210 120 320 310 --zoom 4 -o in
 - **一筆ごとに** `priority` を書く。省略や `defaults` だけでの指定は不可。手前の輪郭や既存の輪郭を置き換える線は `"new"`、既存の輪郭を保って足す内線・飾り・しわは `"existing"`。前後を見て選ぶ。`trim` を指示する手前の筆は `new`。
 - 通常の `batch` は未解決の重なりを検出したら描画を拒否し、`conflicts.json` に筆ID・位置・残す側を出す。共有する先端やT字で局所的に出会う接続は残す。意図しない重なりは点の選び直しを優先する。明確な前後関係がある場合は後述の `trim` で隠れる区間を指定する。
 - 位置と優先方向を確認し、合成するときだけ `node "$S/scripts/run.mjs" batch bangs.json -o ink/bangs --merge` を実行する。筆幅・筆圧を考慮して重なる区間を探し、優先しない線から重なった区間だけを取り除く。`fit.json` の `merged`、下絵との重ね合わせ、線画単独を確認。
-- 部位ごとに「前髪」「横髪」などの線画層を作り、確認した単位で「髪線」などの**統合先の画素レイヤー**にまとめる。空の統合先をあらかじめ `base.json` に用意するか、一番初めの部位を統合先にする。体と服、髪と顔など後の色トレスを分けたい対象は別の層に保つ。
-- バッチ計画の最上位に `"merges":[{"from":"前髪","into":"髪線","priority":"new"}]` を指定すれば、その組だけをレイヤー結合時に判定できる。部位の中の一筆同士は行ごとの指定、レイヤー間は結合ごとの指定が効く。独立した結合コマンドも使える。
+- 「前髪」「横髪」などの線画層は個別に直せるよう残す。一時的に分けた線は、部位内で確認した単位で**統合先の画素レイヤー**にまとめる。空の統合先をあらかじめ `base.json` に用意するか、一番初めの部位を統合先にする。体と服、髪と顔など後の色トレスを分けたい対象は別の層に保つ。
+- バッチ計画の最上位に `"merges":[{"from":"前髪の補筆","into":"前髪の線","priority":"new"}]` を指定すれば、その組だけをレイヤー結合時に判定できる。部位の中の一筆同士は行ごとの指定、レイヤー間は結合ごとの指定が効く。独立した結合コマンドも使える。
 
 ```sh
-node "$S/scripts/run.mjs" merge ink/bangs/ink.json --from 横髪 --into 髪線 --priority existing -o ink/hair.json
+node "$S/scripts/run.mjs" merge ink/bangs/ink.json --from 前髪の補筆 --into 前髪の線 --priority existing -o ink/hair.json
 ```
 
 `new` は `from`、`existing` は `into` の線を残す。どちらも統合先は `into`。点選択で描いた表示中の通常・不透明度100%の線画層同士を対象にし、クリッピング・着彩前に結合する。個々の筆圧や筆の濃度は保持する。次の計画では結合後のファイルを `base` とし、統合先の層名を使う。結合の直前・直後をプレビューして、意図した線が残ることを確認する。
@@ -134,7 +135,7 @@ r.map("regions.png", min_area=40)
 warnings = []
 palette = r.sample("concept/flat.png", warnings=warnings)
 print(warnings)
-skin = art.layer("肌", below=ink, folder="人物/肌")
+skin = art.layer("肌", below=ink, folder="ベタ/肌")
 # Replace coordinates with interior points on this canvas.
 parts = r.parts({"顔": [(300, 320)], "髪": [(260, 170)], "背景": [(5, 5)]})
 for i in parts["顔"]:

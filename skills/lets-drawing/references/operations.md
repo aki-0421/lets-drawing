@@ -11,21 +11,24 @@ from drawing import Drawing
 
 art = Drawing(640, 800)
 art.stage("線画", weight=3)
-ink = art.layer("髪・線", folder="人物/線画")
+ink = art.layer("髪・線", folder="線画/髪")
 curve = "M130 545 C70 260 440 70 515 225 Q300 270 130 545 Z"
 ink.stroke(curve, "#512d45", 1.45)
 art.stage("ベタ")
-hair = art.layer("髪", below=ink, folder="人物/髪")
+hair = art.layer("髪", below=ink, folder="ベタ/髪")
 hair.fill(curve, "#ed95ab")
-art.stage("影と光", weight=4)
-shadow = art.layer("髪・投影", clip=hair, mode="multiply", opacity=.32)
+art.stage("影", weight=2)
+shadow = art.layer("髪・投影", below=ink, folder="影/髪", mask_from=hair,
+                   mode="multiply", opacity=.32)
 shadow.fill("M110 257 Q224 349 145 536 L90 559 Z", "#ce6588")
 shadow.mask("M178 298 Q163 352 168 436 L199 372 Z")
-glow = art.layer("髪・反射", clip=hair, mode="screen", opacity=.6)
+art.stage("光", weight=2)
+glow = art.layer("髪・反射", below=ink, folder="光/髪", mask_from=hair,
+                 mode="screen", opacity=.6)
 glow.fill("M202 282 Q227 272 296 281 L281 295 Q246 282 202 282 Z", "#ffd7bb")
 ```
 
-- `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。
+- `art.stage(name, weight=1)` は工程名と動画時間の相対配分。工程の実行順とレイヤーの積層順は独立している。PSDのフォルダ名は `folder` で指定する。
 - `art.layer("固有名")` は最上段に追加し、`below=既存の下地` はその直下に挿入。普通のレイヤーはすべて下地にできる。`clip=下地` はその下地のクリップ列の一番上に自動配置。クリップした層をさらに下地にしない。
 - `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。使用できる26種類のモードと部位別の試し値は[レイヤーブレンド](blending.md)を参照。
 - `stroke(SVGパス, 色, 太さ)` は丸端。筆圧指定時は経路長に沿って等間隔の倍率を補間する。抜きは `pressure=[.8,1,1,.75,.05]` など。一本の線に一回呼ぶ。`fill(SVGパス, 色)` は偶奇規則で穴も表現できる。`ellipse(中心x, 中心y, 半径x, 半径y, 色)`、`wash(色)` は楕円と全面塗り。
@@ -34,8 +37,9 @@ glow.fill("M202 282 Q227 272 296 281 L281 295 Q246 282 202 282 Z", "#ffd7bb")
 
 ## フォルダーとマスク
 
-- `folder="人物/髪"` を下地に指定すると PSD の中に実際の階層を作る。フォルダーは通過モード。子の `clip=hair` にはフォルダーを指定しない。後から同じフォルダーの層を作るとその中の最上段に入る。層名は作品全体で一意にする。
-- 先に肌、髪、服、顔、線画、仕上げなど[重なりの順](painting.md)を決めて空の下地を下から作ると、筆順と分離できる。後から挿入する場合、`below` には上側のフォルダーの最下層を指定する。同じフォルダーが離れる順序では PSD を保存できないので、一組ずつ連続させる。
+- `folder="ベタ/髪"` を下地に指定すると PSD の中に実際の階層を作る。フォルダーは通過モード。子の `clip=hair` にはフォルダーを指定しない。後から同じフォルダーの層を作るとその中の最上段に入る。層名は作品全体で一意にする。
+- [工程別のレイヤーツリー](layers.md)を先に決める。各フォルダは連続して積む。同じ工程に戻って描くときは既存の層を参照し、新しい層が必要なら同じフォルダ内に追加する。
+- `mask_from=hair` は現在の下地の不透明な範囲を新しい層の編集可能なマスクに写す。`mask_exclude=[hand]` で手前の層の範囲を抜ける。どちらにも描画済みの下地を渡す。`clip` とは併用しない。
 - `layer.mask(path, width, pressure=[...])` でマスクに一筆入れて隠す。`width` を省くと閉じた範囲を隠す。`reveal=True` で戻す。濃度は `opacity`。元の色の筆と別々に編集できるので、房の影、艶の切れ目、服の柄の整理に使う。マスクも一筆ずつ再生される。
 - `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。色影は通常と乗算を比較し、影の形はクリップとマスクで調整する。グラデーションの操作は依頼がある場合に限る。
 
@@ -45,7 +49,7 @@ glow.fill("M202 282 Q227 272 296 281 L281 295 Q246 282 202 282 Z", "#ffd7bb")
 node "$S/scripts/run.mjs" preview art.py -o review/full.png --max-edge 1000 --paper '#ffffff'
 node "$S/scripts/run.mjs" preview art.py -o review/check.png --gray --mirror --max-edge 600
 node "$S/scripts/run.mjs" preview art.py -o review/face.png --crop 110 140 400 300 --zoom 2
-node "$S/scripts/run.mjs" preview art.py -o review/before.png --compare --hide '髪・反射' --hide '髪・投影'
+node "$S/scripts/run.mjs" preview art.py -o review/before.png --compare --hide-folder 光 --hide-folder 影
 node "$S/scripts/run.mjs" info art.py
 node "$S/scripts/run.mjs" info art.py --layers
 node "$S/scripts/run.mjs" preview art.py -o review/blends.png --max-edge 600 \
@@ -55,7 +59,7 @@ node "$S/scripts/run.mjs" timelapse final/art.json -o final/art.mp4 --fps 30 --s
 ```
 
 - 各コマンドは `.py` と履歴 `.json` の両方を読める。出力先は自動作成、同名ファイルは置き換わる。`export` は拡張子を付けない。PNG・PSD・JSON を同じ名前で保存する。PSD は各層のラスターデータを保持する。PSD 上の後編集は JSON には戻らない。
-- `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。`--compare` を足すと左に途中経過（`--until`）や効果を隠した版（`--hide`）、右に現在の絵を同じ範囲と倍率で表示する。プレビューの一時的な表示変更は履歴に混ざらない。
+- `--crop` は x y 幅 高さ。`info` の stages は工程開始直前までのイベント件数と工程名。`preview --until 件数` でその瞬間を表示する。`--compare` を足すと左に途中経過（`--until`）や効果を隠した版（`--hide` で層、`--hide-folder` でフォルダとその配下）、右に現在の絵を同じ範囲と倍率で表示する。プレビューの一時的な表示変更は履歴に混ざらない。
 - `info --layers` は下から順に層名、フォルダー、モード、不透明度、クリップ先、表示とマスクの有無を返す。`preview --try-blend 層名 モード 不透明度` は左端に現在の状態、右に各試行を指定順で並べる。不透明度は0〜1。各試行は独立し、`--until` や `--hide` があれば全列に適用する。対象とクリップ元は表示しておく。`--compare` とは併用しない。
 - 動画は冒頭に完成1秒、末尾に完成3秒。透明部は白。各操作を少なくとも1フレームずつ見せる。一筆は長さやベジェ曲線の区間数にかかわらず、始点から終点まで一度に表示する。筆を離すと余りが切れる場合は、切る直前の全体を1フレーム見せてから切り戻す。`--seconds` は本編の目標秒数。全操作が入らないときは本編を自動延長する。余りの時間は工程の `weight` に応じて配分し、各操作の結果をそのまま保持する。
 
