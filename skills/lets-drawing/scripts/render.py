@@ -59,6 +59,7 @@ class RasterLayer:
     def __init__(self, event, bounds, scale):
         self.name = event["layer"]
         self.clip = event["clip"]
+        self.mask_from = event.get("mask_from")
         self.folder = tuple(event["folder"].split("/")) if event.get("folder") else ()
         self.mask_surface = None
         self.masked = None
@@ -81,6 +82,9 @@ class RasterLayer:
         self.masked = None
         if not event.get("on_mask"):
             return self.surface
+        return self._mask()
+
+    def _mask(self):
         if self.mask_surface is None:
             self.mask_surface = skia.Surface(
                 self.surface.width(), self.surface.height()
@@ -89,6 +93,22 @@ class RasterLayer:
             canvas.clear(skia.ColorWHITE)
             canvas.setMatrix(self.surface.getCanvas().getTotalMatrix())
         return self.mask_surface
+
+    def copy_mask(self, source, occluders):
+        """Snapshot the painted base in canvas coordinates, independent of zoom."""
+        canvas = self._mask().getCanvas()
+        canvas.save()
+        canvas.resetMatrix()
+        canvas.clear(0)
+        for layer in (source, *occluders):
+            mode = skia.BlendMode.kSrc if layer is source else skia.BlendMode.kDstOut
+            canvas.drawImage(
+                layer.image(),
+                layer.left - self.left,
+                layer.top - self.top,
+                paint=skia.Paint(BlendMode=mode, Alpha=round(layer.opacity * 255)),
+            )
+        canvas.restore()
 
     def image(self):
         if self.mask_surface is None:
@@ -190,6 +210,12 @@ class Renderer:
                 self.bounds[name] = union(
                     self.bounds.get(name), self.bounds.get(event["source"])
                 )
+            elif event.get("mask_from"):
+                # The PSD mask should cover the whole part even for a small highlight.
+                name = event["layer"]
+                self.bounds[name] = union(
+                    self.bounds.get(name), self.bounds.get(event["mask_from"])
+                )
 
     def stack(self):
         for base in self.bases:
@@ -288,6 +314,11 @@ class Renderer:
         name = event["layer"]
         if op == "layer":
             layer = RasterLayer(event, self.bounds.get(name), self.scale)
+            if layer.mask_from:
+                layer.copy_mask(
+                    self.layers[layer.mask_from],
+                    [self.layers[key] for key in event.get("mask_exclude", [])],
+                )
             self.layers[name] = layer
             if layer.clip is None:
                 self._insert(layer, event["below"])

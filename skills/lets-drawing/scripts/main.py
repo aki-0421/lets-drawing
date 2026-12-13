@@ -36,14 +36,24 @@ def read_source(path):
 
 
 def preview(art, args):
-    if args.compare and args.until is None and not args.hide:
+    if args.compare and args.until is None and not (args.hide or args.hide_folder):
         raise ValueError(
-            "Specify --until or --hide for the left side of the comparison"
+            "Specify --until, --hide or --hide-folder for the left side of the comparison"
         )
     renderer = Renderer(art, hidden=args.hide).advance(args.until)
     unknown = set(args.hide) - set(renderer.layers)
     if unknown:
         raise ValueError(f"Unknown layers: {sorted(unknown)}")
+    for folder in args.hide_folder:
+        prefix = tuple(folder.split("/"))
+        names = [
+            layer.name
+            for layer in renderer.stack()
+            if layer.folder[: len(prefix)] == prefix
+        ]
+        if not names:
+            raise ValueError(f"Unknown folder: {folder}")
+        renderer.hidden.update(names)
     image = transform(renderer.preview(), args)
     if args.try_blend:
         strip = Image.new(
@@ -136,6 +146,12 @@ def main():
         if action == "preview":
             cmd.add_argument("--until", type=int, help="number of events to replay")
             cmd.add_argument("--hide", action="append", default=[])
+            cmd.add_argument(
+                "--hide-folder",
+                action="append",
+                default=[],
+                help="temporarily hide a folder and its subfolders, repeatable",
+            )
             cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
             cmd.add_argument("--paper", help="temporary background color")
             comparison = cmd.add_mutually_exclusive_group()

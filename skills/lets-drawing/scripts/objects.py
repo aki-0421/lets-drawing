@@ -256,9 +256,11 @@ def _scoped(event, prefix):
     if e["op"] == "stage":
         e["name"] = prefix + "・" + e["name"]
         return e
-    for key in ("layer", "below", "clip", "source", "pen_id", "edge"):
+    for key in ("layer", "below", "clip", "source", "pen_id", "edge", "mask_from"):
         if e.get(key):
             e[key] = prefix + "・" + e[key]
+    if "mask_exclude" in e:
+        e["mask_exclude"] = [prefix + "・" + name for name in e["mask_exclude"]]
     if e["op"] == "layer" and not e["clip"]:
         e["folder"] = prefix + ("/" + e["folder"] if e.get("folder") else "")
     for contact in e.get("contacts", []):

@@ -469,7 +469,7 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     try:
         ink = art[layer_name]
     except KeyError:
-        ink = art.layer(layer_name, folder=item.get("folder", "人物/線画"), below=front)
+        ink = art.layer(layer_name, folder=item.get("folder", "線画"), below=front)
     if layer_name == "清書用下絵":
         raise ValueError("Draw on a separate ink layer")
     width = item.get("width", max(1.0, min(art.width, art.height) / 750))

@@ -54,7 +54,7 @@ def save_psd(renderer, target):
             mask = rgba(layer.mask_surface.makeImageSnapshot()).getchannel("A")
             pixel.create_mask(
                 mask, left=layer.left, top=layer.top
-            ).data.background_color = 255
+            ).data.background_color = 0 if layer.mask_from else 255
 
     # psd-tools normally recomposites the entire file on save. Use the actual
     # Skia preview, matted on white as required by PSD's merged alpha channel.

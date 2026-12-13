@@ -148,6 +148,8 @@ class Drawing:
         opacity=1,
         visible=True,
         folder=None,
+        mask_from=None,
+        mask_exclude=(),
     ):
         if not name or name in self._layers or name in self._retired:
             raise ValueError(f"Layer names must be unique and nonempty: {name!r}")
@@ -158,6 +160,24 @@ class Drawing:
                 raise ValueError("Expected folder names separated by /")
         if clip is not None and below is not None:
             raise ValueError("A clipped layer is placed automatically above its base")
+        mask = {}
+        if mask_from is not None:
+            if clip is not None:
+                raise ValueError(
+                    "Choose either a clipping base or a separate layer mask"
+                )
+            mask["mask_from"] = self._base(mask_from)
+            if mask_exclude:
+                excluded = [self._base(layer) for layer in mask_exclude]
+                if (
+                    None in excluded
+                    or mask_from.name in excluded
+                    or len(set(excluded)) != len(excluded)
+                ):
+                    raise ValueError("Exclude distinct foreground layers from the mask")
+                mask["mask_exclude"] = excluded
+        elif mask_exclude:
+            raise ValueError("mask_exclude requires mask_from")
         if mode not in MODES:
             raise ValueError(f"Unsupported blend mode {mode}")
         layer = Layer(self, name)
@@ -165,6 +185,7 @@ class Drawing:
             "layer",
             clip=self._base(clip),
             **({"folder": folder} if folder else {}),
+            **mask,
             below=self._base(below),
             mode=mode,
             opacity=_opacity(opacity),
@@ -175,7 +196,7 @@ class Drawing:
             self._bases.add(layer)
         return layer
 
-    def face_layers(self, *, below=None, folder="人物/顔"):
+    def face_layers(self, *, below=None, folder="表情"):
         """Create independent left/right eye and brow bases at paint time."""
         return {
             side: {
