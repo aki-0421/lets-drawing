@@ -16,6 +16,7 @@ import ink_style
 import light_guide
 import merge
 import objects
+import paint_check
 import points
 import pose_refs
 import stroke_check
@@ -221,6 +222,7 @@ def main():
     cleanup.register(sub)
     ink_check.register(sub)
     stroke_check.register(sub)
+    paint_check.register(sub)
     args = parser.parse_args()
     if args.command == "compose":
         return objects.compose(args)
@@ -255,6 +257,8 @@ def main():
     art = read_source(args.source)
     if args.command == "stroke-check":
         return stroke_check.check(art, args)
+    if args.command == "paint-check":
+        return paint_check.check(art, args)
     if args.command in ("export", "timelapse"):
         report, _ = stroke_check.inspect(art)
         if report["issues"]:
