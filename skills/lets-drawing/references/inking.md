@@ -43,19 +43,20 @@ node "$S/scripts/run.mjs" suggest concept/line.png --crop 210 120 320 310 --zoom
 
 交差して毛先を作る場合は2筆を同じバッチで続けて描く。既定は両方の終端。逆向きの筆は `join` の `self`（今回）または `other`（先行）を `"start"` にする。異なる層なら計画の `"join_parts":{"髪":["前髪","横髪"]}` で同じ部位にまとめ、`join` に `"part":"髪"` を加える。実交点が複数なら `near` で選ぶ。交点が見つからないときは、ラフの形と点の所属を再確認する。単なる近接を `join` や `--merge` で結ばない。
 
-作品フォルダに `bangs.json` のような計画を保存する。以下は形式例なので、番号と座標は必ず実際の画像から選び直す。
+[絵柄と線の役割から線幅を選び](line-weight.md)、作品フォルダに `bangs.json` のような計画を保存する。以下は形式例なので、番号と座標は必ず実際の画像から選び直す。
 
 ```json
 {
   "rough": "concept/line.png",
   "pages": {"f": "points/bangs/points.json"},
   "stage": "前髪の一房",
-  "defaults": {"layer": "髪線", "folder": "線画/髪", "color": "#201d20", "width": 1.45, "pressure": null},
+  "ink_style": {"preset": "anime"},
+  "defaults": {"layer": "髪線", "folder": "線画/髪", "color": "#201d20", "line_role": "form", "pressure": null},
   "strokes": [
     {"id": "left", "priority": "new", "points": ["L8#0", "L8#1", "L8#2", "L8#3"]},
     {"id": "right", "priority": "new", "points": ["L9#0", "L9#1", "L9#2", "L9#3"], "join": {"with": "left"}},
-    {"id": "outer", "priority": "new", "line": "L12"},
-    {"id": "inner", "priority": "existing", "line": "L13", "separate": ["outer"]}
+    {"id": "outer", "priority": "new", "line_role": "outline", "line": "L12"},
+    {"id": "inner", "priority": "existing", "line_role": "detail", "line": "L13", "separate": ["outer"]}
   ]
 }
 ```
@@ -69,8 +70,10 @@ node "$S/scripts/run.mjs" batch bangs.json --crop 210 120 320 310 --zoom 4 -o in
 - 複数ページをまたぐ場合は `"f:L8#2"` のようにページ名を付ける。または行の `page` に既定ページを指定。筆IDと端点名は作品内で一意にする。`@id.start`、`@id.end` は切り戻した後の端点を参照する。
 - `points` は選んだ順に一筆で描く。確認済みの線全体は `line`、同じ流れの複数の断片は `lines` で指定し、逆方向なら `"reverse":true`。折れで分かれた `L8.0` と `L8.1` などは別々の筆で描く。
 - 各筆の長さは残したい弧の約1.5倍。`join` では毛先側に余分な長さを取り、通常の筆は両端に分ける。`ink.json` の `motion.path` が運筆全体、`motion.visible` が切り戻す区間の両端。確認時は `fit.json` の `trims` に2本分の同じ `tip` があり、線画に突起も隙間もないかを見る。
-- 細い均一幅で描き、筆圧は付けない。三次ベジェ1本で収まらない長い弧は曲率がつながる複数の区間で一筆にする。`turns.json` の `reverse_bend` は短い距離で逆向きに折れた位置。相手の点を外し、自分の線の点を選び直す。別の輪郭に移る位置では筆を離す。
+- 線幅は `line_role` で選ぶ。特定の太さを固定する指示があるときだけ `width` を置く。筆圧の指定は一筆の中で抑揚が必要なときに限る。三次ベジェ1本で収まらない長い弧は曲率がつながる複数の区間で一筆にする。`turns.json` の `reverse_bend` は短い距離で逆向きに折れた位置。相手の点を外し、自分の線の点を選び直す。別の輪郭に移る位置では筆を離す。
 - 必ず `overlay.png` と `ink.png` を開き、位置と線の流れを別々に確認。`fit.json` に各線の制御点と平均二乗誤差の平方根、最大のずれ、該当点、近いのに未共有の端点がある。`anchors.png` の赤丸は指定誤差（既定2px）を超えた箇所、青は端点。`anchors.json` でも原寸座標がわかる。ずれたら点を選び直して同じ計画を再実行。自動で線を分割しない。明確な折れや前後の隠れがあるときのみ筆を離す。
+
+最初のまとまりで[太さの比較](line-weight.md#同じ線で候補を比べる)を行う。採用した幅で再実行したら、続きの計画には `base` で線幅設定も引き継ぎ、同じ `ink_style` を繰り返し書かない。
 
 ## 後から描いた線に合わせて隙間を直す
 
