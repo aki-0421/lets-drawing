@@ -7,7 +7,7 @@ from io import BytesIO
 import blending
 import numpy as np
 import skia
-from brush import brush, centerline, geometry, stroke_path
+from brush import brush, brush_blur, centerline, geometry, stroke_path
 from PIL import Image
 
 # A clipping stack is blended against the base's straight RGB. Apply its
@@ -190,7 +190,10 @@ class Renderer:
                 left, t, r, b = union(
                     (left, t, r, b), tuple(self.centers[index].getBounds())
                 )
-            pad = 2 + (e.get("width", e.get("guide_width", 0)) + 4 * e["blur"]) * scale
+            pad = (
+                2
+                + (e.get("width", e.get("guide_width", 0)) + 4 * brush_blur(e)) * scale
+            )
             box = intersect(
                 self.full,
                 (

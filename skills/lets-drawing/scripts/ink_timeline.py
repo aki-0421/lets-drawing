@@ -57,10 +57,13 @@ class PenPreview:
         self.curve = _controls(mark.get("motion", mark))
         self.nominal = _controls(mark) if mark.get("pressure") else None
         self.ink = brush(mark)
+        self.mark = mark
         self.width = mark["width"]
         self.pressure = mark.get("pressure")
         width = max(self.width, 2.0 / scale)
-        self.orange = brush(dict(mark, color="#ff7900", width=width, pressure=None))
+        self.orange = brush(
+            dict(mark, color="#ff7900", width=width, pressure=None, brush="round")
+        )
         self.orange.setPathEffect(
             skia.DashPathEffect.Make([width * 0.15, width * 2.4], 0)
         )
@@ -91,7 +94,7 @@ class PenPreview:
             ]
             curve = self.nominal
         for piece in _pieces(curve, self.pressure, solid):
-            ink.addPath(stroke_path(dict(piece, width=self.width), centerline(piece)))
+            ink.addPath(stroke_path({**self.mark, **piece}, centerline(piece)))
         return [*parts, (ink, self.ink)]
 
 

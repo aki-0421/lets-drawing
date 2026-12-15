@@ -3,7 +3,9 @@
 import math
 
 import skia
+from brush_presets import preset
 from fontTools.svgLib.path import parse_path
+from pigment import textured
 from PIL import ImageColor
 
 
@@ -30,16 +32,34 @@ class _Pen:
         pass
 
 
-def _ribbon(path, width, pressure, progress=1):
+def _cap(outline, point, tip, angle):
+    if tip.cap not in ("round", "pixel"):
+        return
+    if tip.ratio == 1:
+        outline.addCircle(*point, skia.PathDirection.kCCW)
+        return
+    x, y, radius = point
+    ry = radius * tip.ratio
+    nib = skia.Path()
+    nib.addOval(
+        skia.Rect.MakeLTRB(x - radius, y - ry, x + radius, y + ry),
+        skia.PathDirection.kCCW,
+    )
+    nib.transform(skia.Matrix.RotateDeg(angle, skia.Point(x, y)))
+    outline.addPath(nib)
+
+
+def _ribbon(path, width, pressure, progress, tip, angle):
     # Interpolate pressure over arc length rather than over control points.
     measure = skia.PathMeasure(path, False, 4)
     outline = skia.Path()
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     while True:
         length = measure.getLength()
         if length <= 0:
             raise ValueError("A pressure stroke needs a non-empty path")
         steps = max(2, math.ceil(length / 1.5))
-        right = []
+        sections = []
         for i in range(steps + 1):
             t = i / steps
             u = t * progress * (len(pressure) - 1)
@@ -50,16 +70,26 @@ def _ribbon(path, width, pressure, progress=1):
             (x, y), (dx, dy) = measure.getPosTan(t * length)
             if i == 0:
                 start = (x, y, radius)
-                outline.moveTo(x - dy * radius, y + dx * radius)
-            else:
-                outline.lineTo(x - dy * radius, y + dx * radius)
-            right.append((x + dy * radius, y - dx * radius))
-        for point in reversed(right):
-            outline.lineTo(*point)
-        outline.close()
-        # Match the ribbon winding so the overlaps fill instead of punching holes.
-        outline.addCircle(*start, skia.PathDirection.kCCW)
-        outline.addCircle(x, y, radius, skia.PathDirection.kCCW)
+            nx, ny = -dy, dx
+            if tip.ratio != 1:
+                # Support point of a fixed elliptical nib along the path normal.
+                u, v = cos * nx + sin * ny, tip.ratio * (cos * ny - sin * nx)
+                length_n = math.hypot(u, v) or 1
+                nx = (cos * u - sin * tip.ratio * v) / length_n
+                ny = (sin * u + cos * tip.ratio * v) / length_n
+            sections.append((x, y, nx * radius, ny * radius))
+        for lo, hi in tip.tracks or ((-1, 1),):
+            x0, y0, a, b = sections[0]
+            outline.moveTo(x0 + hi * a, y0 + hi * b)
+            for px, py, a, b in sections[1:]:
+                outline.lineTo(px + hi * a, py + hi * b)
+            for px, py, a, b in reversed(sections):
+                outline.lineTo(px + lo * a, py + lo * b)
+            outline.close()
+        # Round caps would bridge the gaps in a split tip.
+        if not tip.tracks:
+            _cap(outline, start, tip, angle)
+            _cap(outline, (x, y, radius), tip, angle)
         if not measure.nextContour():
             break
     return outline
@@ -80,8 +110,16 @@ def stroke_path(event, path, progress=1):
         partial = skia.Path()
         measure.getSegment(0, measure.getLength() * progress, partial, True)
         path = partial
-    if event.get("pressure"):
-        return _ribbon(path, event["width"], event["pressure"], progress)
+    tip = preset(event.get("brush", "round"))
+    if event.get("pressure") or tip.ratio != 1 or tip.tracks:
+        return _ribbon(
+            path,
+            event["width"],
+            event.get("pressure") or (1, 1),
+            progress,
+            tip,
+            event.get("angle", tip.angle),
+        )
     return path
 
 
@@ -104,16 +142,27 @@ def _color(value):
 
 
 def brush(event):
-    paint = skia.Paint(AntiAlias=True)
+    tip = preset(event.get("brush", "round"))
+    paint = skia.Paint(AntiAlias=tip.cap != "pixel")
     width = event.get("width", event.get("guide_width"))
-    if width is not None and not event.get("pressure"):
+    if (
+        width is not None
+        and not event.get("pressure")
+        and tip.ratio == 1
+        and not tip.tracks
+    ):
         paint.setStyle(skia.Paint.kStroke_Style)
         paint.setStrokeWidth(width)
-        paint.setStrokeCap(skia.Paint.kRound_Cap)
+        paint.setStrokeCap(
+            skia.Paint.kButt_Cap if tip.cap == "butt" else skia.Paint.kRound_Cap
+        )
         paint.setStrokeJoin(skia.Paint.kRound_Join)
     color = event["color"]
     if isinstance(color, str):
-        paint.setColor(_color(color))
+        if tip.grain or tip.pattern:
+            paint.setShader(textured(skia.Shaders.Color(_color(color)), tip, event))
+        else:
+            paint.setColor(_color(color))
     else:
         colors = [_color(c) for c in color["colors"]]
         if color["type"] == "linear":
@@ -128,12 +177,20 @@ def brush(event):
             raise ValueError(f"Unknown gradient {color['type']}")
         if shader is None:
             raise ValueError(f"Invalid gradient {color}")
-        paint.setShader(shader)
-    paint.setAlpha(round(paint.getAlpha() * event["opacity"]))
+        paint.setShader(
+            textured(shader, tip, event) if tip.grain or tip.pattern else shader
+        )
+    paint.setAlpha(round(paint.getAlpha() * event["opacity"] * tip.flow))
     if event["erase"]:
         paint.setBlendMode(skia.BlendMode.kDstOut)
-    if event["blur"]:
+    sigma = brush_blur(event)
+    if sigma:
         paint.setMaskFilter(
-            skia.MaskFilter.MakeBlur(skia.BlurStyle.kNormal_BlurStyle, event["blur"])
+            skia.MaskFilter.MakeBlur(skia.BlurStyle.kNormal_BlurStyle, sigma)
         )
     return paint
+
+
+def brush_blur(event):
+    tip = preset(event.get("brush", "round"))
+    return math.hypot(event["blur"], tip.softness * event.get("width", 0))

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from blending import MODES
+from brush_presets import preset, settings
 
 
 def linear(start, end, *colors):
@@ -90,8 +91,26 @@ class Layer:
             raise ValueError("Use at least two nonnegative pressure samples")
         return {"path": path, "width": _positive(width), "pressure": pressure}
 
-    def stroke(self, path, color, width, *, pressure=None, stabilize=0, **style):
-        self._paint(self._stroke(path, width, pressure, stabilize), color, **style)
+    def stroke(
+        self,
+        path,
+        color,
+        width,
+        *,
+        brush="round",
+        pressure=...,
+        stabilize=0,
+        seed=0,
+        grain_scale=1,
+        angle=None,
+        **style,
+    ):
+        """Use the tip's pressure by default, or pass None for a constant stroke."""
+        options = settings(brush, seed, grain_scale, angle)
+        if pressure is ...:
+            pressure = preset(brush).pressure()
+        geometry = self._stroke(path, width, pressure, stabilize)
+        self._paint({**geometry, **options}, color, **style)
 
     def soften(self, path, width, *, sigma, pressure=None, opacity=1):
         """Blend existing paint with a blurred copy along a feathered stroke."""
