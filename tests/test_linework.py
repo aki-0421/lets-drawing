@@ -90,6 +90,7 @@ def test_lens_is_two_pen_actions_two_timeline_steps_and_one_fill(tmp_path):
     from render import Renderer
 
     plan, page = reviewed(tmp_path, lens())
+    plan["defaults"]["brush"] = "round"
     plan["strokes"][1]["reverse"] = True
     art, report = draw_plan(plan, tmp_path)
     pens = [e for e in art.events if "pen_id" in e]

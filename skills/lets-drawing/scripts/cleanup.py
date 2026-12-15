@@ -11,6 +11,7 @@ import numpy as np
 from bezier import fit_run, has_loop
 from brush import centerline
 from curves import path_data, sample_path, smooth_path, stabilize_points
+from ink_style import pin_pressure
 from junctions import pen_motion
 from merge import layer_names
 from overlap import _controls
@@ -301,11 +302,7 @@ def _join_cubic(art, mark, issue):
     art.anchors[key] = target.tolist()
     mark["path"] = path_data(curve)
     mark["motion"] = pen_motion(curve)
-    if mark.get("pressure"):
-        mark["pressure"] = list(mark["pressure"])
-        mark["pressure"][end] = max(
-            mark["pressure"][end], min(1.0, 1.3 / mark["width"])
-        )
+    pin_pressure(mark, end)
 
 
 def repair(art, issues, radius):

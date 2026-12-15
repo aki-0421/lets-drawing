@@ -42,7 +42,7 @@ def test_sheet_isolates_masks_clipping_and_visible_ink(tmp_path, monkeypatch):
     art.layer("消した光", folder="光", opacity=0).wash("#fff")
     art.layer("対象外", folder="影絵").stroke("M56 22V50", "#442211", 2)
     ink = art.layer("線", folder="線画/髪")
-    ink.stroke("M70 10V80", "#000", 4)
+    ink.stroke("M70 10V80", "#000", 4, brush="round")
     art.layer("色トレス", clip=ink).wash("#566688")
 
     source = tmp_path / "art.json"

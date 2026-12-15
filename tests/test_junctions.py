@@ -205,6 +205,7 @@ def test_long_sweeps_are_cut_together_at_actual_hit_on_second_lift(tmp_path, sid
     if side == "start":
         a.reverse()
     plan = tip_plan(tmp_path, a, b, join={"with": "a", "other": side, "near": [95, 72]})
+    plan["defaults"]["brush"] = "round"
     art, report = draw_plan(plan, tmp_path)
     assert art.anchors["a." + side] == art.anchors["b.end"] == [100, 60]
     assert not report["merged"]
@@ -301,6 +302,7 @@ def test_separation_survives_a_saved_batch_and_protects_both_edges(tmp_path):
     plan = tip_plan(
         tmp_path, [[15, 21], [95, 21]], [[15, 24], [95, 24]], separate=["a"]
     )
+    plan["defaults"]["brush"] = "round"
     art, report = draw_plan(plan, tmp_path)
     assert report["fits"][-1]["separate"] == [{"with": "a", "gap": 1.0}]
     path = tmp_path / "separate.json"
@@ -344,6 +346,7 @@ def test_later_batch_retrims_saved_sweep_without_altering_the_old_frame(tmp_path
     from render import Renderer
 
     plan = tip_plan(tmp_path, [[12, 60], [95, 60]], [[99, 12], [99, 110]])
+    plan["defaults"]["brush"] = "round"
     second = plan["strokes"].pop()
     old, _ = draw_plan(plan, tmp_path)
     path = tmp_path / "old.json"
@@ -371,6 +374,7 @@ def test_retrim_preserves_hidden_middle_and_can_shorten_again(tmp_path):
     from render import Renderer
 
     plan = tip_plan(tmp_path, [[10, 60], [140, 60]], [[40, 20], [63, 95], [85, 20]])
+    plan["defaults"]["brush"] = "round"
     plan["strokes"][1]["trim"] = [{"back": "a", "hide": "between"}]
 
     def crossing(name, x, action):

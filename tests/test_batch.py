@@ -216,7 +216,7 @@ def test_trim_on_front_pen_up_keeps_other_ink_and_original_history(
         "rough": "rough.png",
         "pages": {"s": "page/points.json"},
         "stage": "arm",
-        "defaults": {"width": 3},
+        "defaults": {"width": 3, "brush": "round"},
         "strokes": [
             {
                 "priority": "new",
@@ -275,6 +275,7 @@ def test_middle_trim_between_two_front_strokes_is_one_original_action(
         "rough": "rough.png",
         "pages": {"s": "page/points.json"},
         "stage": "hand",
+        "defaults": {"brush": "round"},
         "finish": True,
         "strokes": [
             {
@@ -317,7 +318,12 @@ def test_trim_across_batches_keeps_multiple_visible_portions(tmp_path, monkeypat
         "rough": "rough.png",
         "pages": {"a": "page/points.json"},
         "stage": "back",
-        "defaults": {"layer": "ink", "width": 4, "pressure": [0.5, 1, 0.5]},
+        "defaults": {
+            "layer": "ink",
+            "width": 4,
+            "pressure": [0.5, 1, 0.5],
+            "brush": "round",
+        },
         "strokes": [{"priority": "new", "id": "rear", "points": [[5, 50], [155, 50]]}],
     }
     art, _ = draw_plan(plan, tmp_path)

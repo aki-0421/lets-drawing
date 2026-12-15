@@ -5,7 +5,9 @@ from copy import copy
 
 import cv2
 import numpy as np
+from brush_presets import DEFAULT_INK
 from brush_presets import preset as brush_preset
+from overlap import _controls, _pieces
 from PIL import Image
 
 # Trial sizes at a 2400 px short edge, in role order. These are design
@@ -139,7 +141,7 @@ def resolve(spec, art, root):
     selected = spec.get("brushes", {})
     if not isinstance(selected, dict) or set(selected) - set(ROLES):
         raise ValueError(f"Choose brushes by line role: {ROLES}")
-    default_tip = spec.get("brush", "round")
+    default_tip = spec.get("brush", DEFAULT_INK)
     brush_preset(default_tip)
     brushes = {role: selected.get(role, default_tip) for role in ROLES}
     for tip in brushes.values():
@@ -173,7 +175,7 @@ def resolve(spec, art, root):
         widths[role] = positive(value, role)
     return {
         "preset": preset,
-        **({"brushes": brushes} if "brush" in spec or "brushes" in spec else {}),
+        "brushes": brushes,
         "scale": scale,
         "widths": widths,
         "nominal": nominal,
@@ -181,14 +183,54 @@ def resolve(spec, art, root):
     }, checks
 
 
+def pin_pressure(mark, end):
+    """Keep ink at a junction and retain the unmodified sample for width trials."""
+    if not mark.get("pressure"):
+        return
+    samples = list(mark["pressure"])
+    if "nominal_width" in mark:
+        mark.setdefault("pinned_pressure", {}).setdefault(str(end), samples[end])
+    samples[end] = max(samples[end], min(1.0, 1.3 / mark["width"]))
+    mark["pressure"] = samples
+
+
+def _trial_cut(cut, changed):
+    mark = changed.get(cut["back"])
+    if mark is None:
+        return cut
+    source = mark["motion"] if cut.get("from_motion") else mark
+    pieces = list(_pieces(_controls(source), mark["pressure"], cut["visible"]))
+    return dict(cut, pieces=pieces)
+
+
 def trial(art, factor):
     """Change only style-driven pen sizes on a disposable preview."""
     positive(factor, "width multiplier")
     result = copy(art)
-    result.events = [
-        dict(e, width=max(1.0, round(e["nominal_width"] * factor, 3)))
-        if "nominal_width" in e
-        else e
-        for e in art.events
-    ]
+    result.events = []
+    changed = {}
+    for e in art.events:
+        if "nominal_width" in e:
+            original = e["pressure"]
+            e = dict(e, width=max(1.0, round(e["nominal_width"] * factor, 3)))
+            if e.get("auto_pressure"):
+                e["pressure"] = brush_preset(e["brush"]).pressure(e["width"])
+            for end, value in e.get("pinned_pressure", {}).items():
+                if not e.get("auto_pressure"):
+                    e["pressure"] = list(e["pressure"])
+                    e["pressure"][int(end)] = value
+                pin_pressure(e, int(end))
+            if e["pressure"] != original:
+                changed[e["pen_id"]] = e
+        if e.get("trims") and changed:
+            e = dict(e, trims=[_trial_cut(cut, changed) for cut in e["trims"]])
+        result.events.append(e)
+    return result
+
+
+def brush_trial(art, name):
+    """Only replace batch tips. The saved pressure also controls trimmed pieces."""
+    brush_preset(name)
+    result = copy(art)
+    result.events = [dict(e, brush=name) if "pen_id" in e else e for e in art.events]
     return result

@@ -154,6 +154,7 @@ def test_separation_measures_actual_width_including_pressure(tmp_path):
     plan = tip_plan(
         tmp_path, [[15, 21], [95, 21]], [[15, 24], [95, 24]], separate=["a"]
     )
+    plan["defaults"]["brush"] = "round"
     plan["strokes"][0]["pressure"] = [1, 2.1, 1]
     with pytest.raises(ValueError, match="visible gap"):
         draw_plan(plan, tmp_path)

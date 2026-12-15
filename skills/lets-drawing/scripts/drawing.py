@@ -5,7 +5,7 @@ import math
 from pathlib import Path
 
 from blending import MODES
-from brush_presets import preset, settings
+from brush_presets import DEFAULT_INK, preset, settings
 
 
 def linear(start, end, *colors):
@@ -29,9 +29,12 @@ def _opacity(value):
 
 
 class Layer:
-    def __init__(self, drawing, name):
+    def __init__(self, drawing, name, *, folder=None, clip=None):
         self.drawing = drawing
         self.name = name
+        self.is_ink = clip is None and (
+            name == "線画" or "線画" in (folder or "").split("/")
+        )
 
     def _record(self, op, **params):
         if self.name in self.drawing._retired:
@@ -97,7 +100,7 @@ class Layer:
         color,
         width,
         *,
-        brush="round",
+        brush=...,
         pressure=...,
         stabilize=0,
         seed=0,
@@ -106,9 +109,12 @@ class Layer:
         **style,
     ):
         """Use the tip's pressure by default, or pass None for a constant stroke."""
+        if brush is ...:
+            ink = self.is_ink and not style.get("on_mask") and not style.get("erase")
+            brush = self.drawing.ink_brush() if ink else "round"
         options = settings(brush, seed, grain_scale, angle)
         if pressure is ...:
-            pressure = preset(brush).pressure()
+            pressure = preset(brush).pressure(_positive(width))
         geometry = self._stroke(path, width, pressure, stabilize)
         self._paint({**geometry, **options}, color, **style)
 
@@ -179,7 +185,7 @@ class Drawing:
 
         if role not in ROLES:
             raise ValueError(f"Choose a line_role from {ROLES}")
-        return (self.ink_style or {}).get("brushes", {}).get(role, "round")
+        return (self.ink_style or {}).get("brushes", {}).get(role, DEFAULT_INK)
 
     def _base(self, layer):
         if layer is None:
@@ -230,7 +236,7 @@ class Drawing:
             raise ValueError("mask_exclude requires mask_from")
         if mode not in MODES:
             raise ValueError(f"Unsupported blend mode {mode}")
-        layer = Layer(self, name)
+        layer = Layer(self, name, folder=folder, clip=clip)
         layer._record(
             "layer",
             clip=self._base(clip),
@@ -298,7 +304,9 @@ class Drawing:
                 drawing._retire(event["source"])
             if event["op"] == "layer":
                 name = event["layer"]
-                layer = Layer(drawing, name)
+                layer = Layer(
+                    drawing, name, folder=event.get("folder"), clip=event["clip"]
+                )
                 drawing._layers[name] = layer
                 if event["clip"] is None:
                     drawing._bases.add(layer)

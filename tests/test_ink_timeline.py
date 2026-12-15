@@ -10,6 +10,13 @@ from render import Renderer, rgba
 from test_junctions import tip_plan
 
 
+def _round_plan(*args, **kwargs):
+    # Fixed alpha assertions require opaque strokes all the way to each end.
+    plan = tip_plan(*args, **kwargs)
+    plan["defaults"]["brush"] = "round"
+    return plan
+
+
 def _frames(art, frames=2, scale=1):
     renderer = Renderer(art, scale, hidden=["清書用下絵"])
     spans = {i + 1: frames for i in renderer.centers}
@@ -43,7 +50,7 @@ def test_only_tip_overruns_are_dotted_until_second_lift(tmp_path, other):
     first = [[20, 60], [90, 60]]
     if other == "start":
         first.reverse()
-    plan = tip_plan(
+    plan = _round_plan(
         tmp_path, first, [[100, 10], [100, 52]], join={"with": "a", "other": other}
     )
     art, _ = draw_plan(plan, tmp_path)
@@ -66,7 +73,7 @@ def test_only_tip_overruns_are_dotted_until_second_lift(tmp_path, other):
 
 
 def test_full_stroke_and_both_dotted_ends_appear_at_once(tmp_path):
-    plan = tip_plan(tmp_path, [[40, 50], [120, 50]], [[15, 15], [25, 15]])
+    plan = _round_plan(tmp_path, [[40, 50], [120, 50]], [[15, 15], [25, 15]])
     art, _ = draw_plan(plan, tmp_path)
     f = _frames(art, 5)
     first, *held = f["a"]
@@ -96,7 +103,7 @@ def test_multi_span_curve_is_complete_on_its_first_exposure(tmp_path):
 
 
 def test_backward_visibility_keeps_each_future_cut_pending_until_its_own_lift(tmp_path):
-    plan = tip_plan(
+    plan = _round_plan(
         tmp_path,
         [[10, 60], [155, 60]],
         [[35, 20], [55, 105], [75, 20]],
@@ -123,7 +130,7 @@ def test_backward_visibility_keeps_each_future_cut_pending_until_its_own_lift(tm
 
 
 def test_retrimmed_segment_is_solid_only_after_restoration(tmp_path):
-    plan = tip_plan(
+    plan = _round_plan(
         tmp_path,
         [[10, 60], [130, 60]],
         [[80, 10], [80, 100]],
@@ -185,7 +192,7 @@ def test_encoded_movie_dots_disappear_at_pen_lift(tmp_path):
     import imageio_ffmpeg
     from export import save_movie
 
-    plan = tip_plan(
+    plan = _round_plan(
         tmp_path, [[20, 60], [90, 60]], [[100, 10], [100, 52]], join={"with": "a"}
     )
     plan["defaults"]["width"] = 4

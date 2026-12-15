@@ -501,27 +501,15 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     width = ink_style.positive(item.get("width", art.ink_width(role)), "width")
     style = art.ink_style or {}
     brush = item.get("brush", art.ink_brush(role))
-    profile = preset(brush).pressure()
+    profile = preset(brush).pressure(width)
     pressure = item.get(
         "pressure", None if style.get("preset") == "uniform" else profile
     )
-    if pressure is not None:
-        pressure = list(pressure)
-        if (
-            len(pressure) < 2
-            or any(not math.isfinite(p) or p < 0 for p in pressure)
-            or not any(pressure)
-        ):
-            raise ValueError(f"Stroke {name}: invalid pressure samples")
-        # A shared junction must retain ink even when the stroke tapers.
-        for j in (0, -1):
-            if isinstance(refs[j], dict) or str(refs[j]).startswith("@"):
-                pressure[j] = max(pressure[j], min(1, 1.3 / width))
     ink.stroke(
         path_data(spans),
         item.get("color", "#553044"),
         width,
-        pressure=pressure,
+        pressure=list(pressure) if pressure is not None else None,
         brush=brush,
         seed=item.get("seed", 0),
         grain_scale=item.get("grain_scale", 1),
@@ -535,6 +523,11 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
         art.events[-1]["line_role"] = role
         if "width" not in item and role in art.ink_style["nominal"]:
             art.events[-1]["nominal_width"] = art.ink_style["nominal"][role]
+            if "pressure" not in item and pressure:
+                art.events[-1]["auto_pressure"] = True
+    for j in (0, -1):
+        if isinstance(refs[j], dict) or str(refs[j]).startswith("@"):
+            ink_style.pin_pressure(art.events[-1], j)
     if "line" in item:
         parent, dot, suffix = item["line"].partition(".")
         art.events[-1]["rough_line"] = parent

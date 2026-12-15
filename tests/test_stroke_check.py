@@ -23,8 +23,8 @@ def test_detects_closed_parts_flat_reuse_and_cutouts(tmp_path, monkeypatch):
     face = art.layer("顔の線", folder="線画/顔")
     base = art.layer("肌", folder="ベタ/肌", below=back)
     shape = "M10 40 Q50 100 90 40 Q50 0 10 40"
-    back.stroke("M15 20v30h50z", "#321", 2)
-    face.stroke(shape, "#321", 2)
+    back.stroke("M15 20v30h50z", "#321", 2, brush="round")
+    face.stroke(shape, "#321", 2, brush="round")
     back.fill(shape, "#fff", erase=True)
     base.fill(shape, "#ffeeee")
     face.ellipse(30, 28, 2, 1, "#abc")
@@ -61,6 +61,7 @@ def _locks(tmp_path):
     plan = tip_plan(
         tmp_path, [[20, 60], [90, 60]], [[100, 10], [100, 52]], join={"with": "a"}
     )
+    plan["defaults"]["brush"] = "round"
     plan["strokes"].append(
         {"id": "root", "points": ["@a.start", "@b.start"], "priority": "existing"}
     )

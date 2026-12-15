@@ -30,7 +30,7 @@ def plan(tmp_path, monkeypatch):
         "stage": "fringe",
         "pages": {"a": "page/points.json"},
         "finish": True,
-        "defaults": {"width": 4, "pressure": None},
+        "defaults": {"width": 4, "pressure": None, "brush": "round"},
         "strokes": [
             {
                 "id": "a",

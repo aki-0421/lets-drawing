@@ -93,6 +93,10 @@ class PenPreview:
                 for a, b in solid
             ]
             curve = self.nominal
+        # Do not resample a complete pressure profile just to draw the
+        # temporary overrun. Even small rounding changes flicker at pen lift.
+        if solid == [FULL] and curve is self.nominal:
+            return [*parts, (stroke_path(self.mark, centerline(self.mark)), self.ink)]
         for piece in _pieces(curve, self.pressure, solid):
             ink.addPath(stroke_path({**self.mark, **piece}, centerline(piece)))
         return [*parts, (ink, self.ink)]

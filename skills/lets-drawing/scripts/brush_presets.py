@@ -4,6 +4,9 @@ import math
 from dataclasses import dataclass
 from itertools import pairwise
 
+# Only new ink uses this default. Unmarked saved strokes always mean round.
+DEFAULT_INK = "real_g_pen"
+
 
 @dataclass(frozen=True)
 class Tip:
@@ -21,12 +24,16 @@ class Tip:
     pattern: str = ""
     cap: str = "round"
 
-    def pressure(self):
+    def pressure(self, width):
         """Round off the shoulders of preset strokes before recording them."""
         if self.profile is None:
             return None
         # Monotone cubic interpolation keeps extrema without kinks at the knots.
-        slopes = [b - a for a, b in pairwise(self.profile)]
+        # A subpixel taper can fall between all of Skia's coverage samples.
+        # Raise only the light end of the default profile, never user samples.
+        minimum = min(max(self.profile), 0.7 / (width * self.ratio))
+        knots = [max(value, minimum) for value in self.profile]
+        slopes = [b - a for a, b in pairwise(knots)]
         tangent = [slopes[0]]
         for a, b in pairwise(slopes):
             tangent.append(2 * a * b / (a + b) if a * b > 0 else 0)
@@ -36,12 +43,12 @@ class Tip:
             for j in range(6):
                 t = j / 6
                 value = (
-                    self.profile[i]
+                    knots[i]
                     + t * t * (3 - 2 * t) * delta
                     + t * (1 - t) * ((1 - t) * tangent[i] - t * tangent[i + 1])
                 )
                 values.append(round(value, 6))
-        return [*values, self.profile[-1]]
+        return [*values, knots[-1]]
 
 
 # Pressure defaults are sampled along the stroke. Explicit pressure always wins.

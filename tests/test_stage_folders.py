@@ -14,7 +14,7 @@ def portrait():
     art = Drawing(100, 72)
     art.stage("線画")
     ink = art.layer("髪の線", folder="線画/髪")
-    ink.stroke("M54 8V64", "#000000", 2)
+    ink.stroke("M54 8V64", "#000000", 2, brush="round")
     art.layer("襟の線", folder="線画/衣装").stroke("M10 40H39", "#111111", 2)
     art.layer("色トレス", clip=ink).wash("#412235")
 

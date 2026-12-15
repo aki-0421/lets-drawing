@@ -125,3 +125,86 @@ def test_brush_survives_cuts_replay_and_partial_previews(tmp_path, name):
         assert np.asarray(image)[..., 3].max() > 0
         assert not np.asarray(image)[:, round(110 * scale) :, 3].any()
         assert image.tobytes() == Renderer(art, scale).advance().preview().tobytes()
+
+
+def test_new_ink_defaults_to_textured_g_pen_and_respects_overrides(tmp_path):
+    plan = tip_plan(tmp_path, [[10, 32], [150, 32]], [[10, 68], [130, 68]])
+    plan["defaults"].pop("brush", None)
+    art, report = draw_plan(plan, tmp_path)
+    assert art.ink_brush() == "real_g_pen"
+    assert all(p["brush"] == "real_g_pen" and p["pressure"] for p in _pens(art))
+    assert {f["brush"] for f in report["fits"]} == {"real_g_pen"}
+    expected = Renderer(art).advance().preview().tobytes()
+    plan["defaults"]["brush"] = "real_g_pen"
+    explicit, _ = draw_plan(plan, tmp_path)
+    assert Renderer(explicit).advance().preview().tobytes() == expected
+    del plan["defaults"]["brush"]
+    plan["ink_style"] = {"preset": "anime", "brushes": {"detail": "pencil"}}
+    plan["strokes"][1]["line_role"] = "detail"
+    styled, _ = draw_plan(plan, tmp_path)
+    assert [e["brush"] for e in _pens(styled)] == ["real_g_pen", "pencil"]
+    assert styled.ink_brush("accent") == "real_g_pen"
+    plan["defaults"]["brush"] = "round"
+    plan["strokes"][1]["brush"] = "charcoal"
+    override, _ = draw_plan(plan, tmp_path)
+    assert [e.get("brush", "round") for e in _pens(override)] == ["round", "charcoal"]
+
+
+def test_default_applies_only_to_new_ink_not_fill_mask_or_saved_round(tmp_path):
+    art = Drawing(88, 80)
+    ink = art.layer("main", folder="線画/顔")
+    ink.stroke("M12 10H75", "#112233", 4, brush="round")
+    legacy = Renderer(art).advance().preview().tobytes()
+    art.save(tmp_path / "old.json")
+    loaded = Drawing.load(tmp_path / "old.json")
+    assert "brush" not in loaded.events[1]
+    assert Renderer(loaded).advance().preview().tobytes() == legacy
+    ink = loaded["main"]
+    ink.stroke("M12 32H75", "#112233", 4)
+    assert loaded.events[-1]["brush"] == "real_g_pen"
+    ink.mask("M40 20V38", 3)
+    ink.stroke("M20 20V40", "#000", 3, erase=True)
+    loaded.layer("色トレス", clip=ink).stroke("M21 27H63", "#778899", 12)
+    loaded.layer("明部", folder="光/髪").stroke("M15 72H75", "#fff", 3)
+    assert all(
+        "brush" not in e and e["pressure"] is None
+        for e in loaded.events[3:]
+        if e["op"] == "paint"
+    )
+
+
+@pytest.mark.parametrize("case", ["trim", "join", "anchor", "manual", "retrim"])
+def test_default_brush_width_trials_update_cuts_and_anchors(tmp_path, case):
+    from ink_style import trial
+
+    second = [[100, 10], [100, 110]]
+    first = [[14, 60], [164, 60]]
+    if case == "join":
+        plan = tip_plan(
+            tmp_path, [[20, 60], [90, 60]], [[100, 10], [100, 52]], join={"with": "a"}
+        )
+    elif case in ("anchor", "manual"):
+        plan = tip_plan(tmp_path, [[14, 60], [90, 60]], ["@a.end", [125, 97]])
+        if case == "manual":
+            plan["strokes"][1]["pressure"] = [0.06, 1, 0.08]
+    elif case == "retrim":
+        plan = tip_plan(
+            tmp_path, [[12, 60], [95, 60]], second, retrim=[{"back": "a", "end": "end"}]
+        )
+    else:
+        plan = tip_plan(tmp_path, first, second, trim=[{"back": "a", "hide": "end"}])
+    plan["ink_style"] = {"preset": "anime", "scale": 12}
+    del plan["defaults"]["width"]
+    art, _ = draw_plan(plan, tmp_path)
+    art.save(tmp_path / "before.json")
+    loaded = Drawing.load(tmp_path / "before.json")
+    original = deepcopy(loaded.events)
+    for factor in (0.8, 1.25, 2):
+        scaled = trial(loaded, factor)
+        plan["ink_style"]["scale"] = 12 * factor
+        fresh, _ = draw_plan(plan, tmp_path)
+        assert (
+            Renderer(scaled).advance().preview().tobytes()
+            == Renderer(fresh).advance().preview().tobytes()
+        )
+        assert loaded.events == original
