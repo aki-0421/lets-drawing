@@ -10,6 +10,8 @@ import cv2
 import ink_style
 import numpy as np
 from bezier import crossings, fit_run, reviewed_fit, samples
+from brush import stroke_radii
+from brush_presets import preset
 from curves import path_data, stabilize_points
 from drawing import Drawing
 from junctions import CLEARANCE, Junctions, extend, joined_tip, pen_motion, prepare
@@ -205,12 +207,7 @@ def _edges(events, mark):
     for piece in cut["pieces"] if cut else [mark]:
         curve = _controls(piece)
         _, xy, length = samples(curve, 0.2)
-        profile = piece["pressure"] or [1, 1]
-        radius = (
-            mark["width"]
-            / 2
-            * np.interp(length, np.linspace(0, length[-1], len(profile)), profile)
-        )
+        radius = stroke_radii(mark, xy, length, piece["pressure"])
         yield curve, xy.astype(np.float32), radius
 
 
@@ -502,9 +499,20 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
         raise ValueError("Draw on a separate ink layer")
     role = item.get("line_role", "form")
     width = ink_style.positive(item.get("width", art.ink_width(role)), "width")
-    pressure = item.get("pressure")
+    style = art.ink_style or {}
+    brush = item.get("brush", art.ink_brush(role))
+    profile = preset(brush).pressure()
+    pressure = item.get(
+        "pressure", None if style.get("preset") == "uniform" else profile
+    )
     if pressure is not None:
         pressure = list(pressure)
+        if (
+            len(pressure) < 2
+            or any(not math.isfinite(p) or p < 0 for p in pressure)
+            or not any(pressure)
+        ):
+            raise ValueError(f"Stroke {name}: invalid pressure samples")
         # A shared junction must retain ink even when the stroke tapers.
         for j in (0, -1):
             if isinstance(refs[j], dict) or str(refs[j]).startswith("@"):
@@ -514,6 +522,10 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
         item.get("color", "#553044"),
         width,
         pressure=pressure,
+        brush=brush,
+        seed=item.get("seed", 0),
+        grain_scale=item.get("grain_scale", 1),
+        angle=item.get("angle"),
         opacity=item.get("opacity", 1),
     )
     art.events[-1]["pen_id"] = name
@@ -585,6 +597,7 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     return {
         "id": name,
         "width": width,
+        "brush": brush,
         "line_role": role,
         "count": len(points),
         "line": item.get("line"),

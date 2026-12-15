@@ -173,6 +173,14 @@ class Drawing:
             return max(1.0, min(self.width, self.height) / 750)
         return self.ink_style["widths"][role]
 
+    def ink_brush(self, role="form"):
+        """Read the selected tip independently of line width."""
+        from ink_style import ROLES
+
+        if role not in ROLES:
+            raise ValueError(f"Choose a line_role from {ROLES}")
+        return (self.ink_style or {}).get("brushes", {}).get(role, "round")
+
     def _base(self, layer):
         if layer is None:
             return None

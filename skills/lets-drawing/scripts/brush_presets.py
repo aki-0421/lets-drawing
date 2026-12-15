@@ -138,6 +138,14 @@ def preset(name):
     return PRESETS[name]
 
 
+def paper_ink(event):
+    """Only continuous ink may supply a solid barrier beneath paper grain."""
+    if "brush" not in event or event.get("on_mask") or event.get("erase"):
+        return False
+    tip = preset(event["brush"])
+    return tip.grain > 0 and not tip.tracks and tip.pattern in ("", "wax")
+
+
 def settings(name, seed=0, grain_scale=1, angle=None):
     """Keep old round-pen histories unchanged and omit unused defaults."""
     tip = preset(name)

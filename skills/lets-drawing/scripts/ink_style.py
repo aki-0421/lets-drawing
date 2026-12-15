@@ -5,6 +5,7 @@ from copy import copy
 
 import cv2
 import numpy as np
+from brush_presets import preset as brush_preset
 from PIL import Image
 
 # Trial sizes at a 2400 px short edge, in role order. These are design
@@ -125,12 +126,24 @@ def resolve(spec, art, root):
         "scale",
         "widths",
         "reference",
+        "brush",
+        "brushes",
     }:
-        raise ValueError("Use ink_style with preset, scale, widths or reference")
+        raise ValueError(
+            "Use ink_style with preset, scale, widths, reference, brush or brushes"
+        )
     preset = spec.get("preset", "anime")
     if not isinstance(preset, str) or preset not in PRESETS:
         raise ValueError(f"Choose an ink preset from {list(PRESETS)}")
     scale = positive(spec.get("scale", 1), "ink_style.scale")
+    selected = spec.get("brushes", {})
+    if not isinstance(selected, dict) or set(selected) - set(ROLES):
+        raise ValueError(f"Choose brushes by line role: {ROLES}")
+    default_tip = spec.get("brush", "round")
+    brush_preset(default_tip)
+    brushes = {role: selected.get(role, default_tip) for role in ROLES}
+    for tip in brushes.values():
+        brush_preset(tip)
     fixed = spec.get("widths", {})
     if not isinstance(fixed, dict) or set(fixed) - set(ROLES):
         raise ValueError(f"Choose fixed widths by line role: {ROLES}")
@@ -160,6 +173,7 @@ def resolve(spec, art, root):
         widths[role] = positive(value, role)
     return {
         "preset": preset,
+        **({"brushes": brushes} if "brush" in spec or "brushes" in spec else {}),
         "scale": scale,
         "widths": widths,
         "nominal": nominal,

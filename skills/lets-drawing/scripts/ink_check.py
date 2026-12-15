@@ -66,7 +66,7 @@ def _visible(art, targets):
     visible = {
         cut["back"]: cut["pieces"] for e in art.events for cut in e.get("trims", [])
     }
-    render = Renderer(art).advance()
+    render = Renderer(art, solid_ink=True).advance()
     cache = {}
     for mark in art.events:
         if "pen_id" not in mark or not mark["opacity"] or mark["erase"]:

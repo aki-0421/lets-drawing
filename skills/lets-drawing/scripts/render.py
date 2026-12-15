@@ -155,8 +155,9 @@ class RasterLayer:
 
 
 class Renderer:
-    def __init__(self, drawing, scale=1, hidden=()):
+    def __init__(self, drawing, scale=1, hidden=(), *, solid_ink=False):
         self.drawing = drawing
+        self.solid_ink = solid_ink
         self.scale = scale
         self.width = max(1, round(drawing.width * scale))
         self.height = max(1, round(drawing.height * scale))
@@ -294,7 +295,7 @@ class Renderer:
         preview = self.pen_previews.get(index)
         parts = preview.paths(self.cursor, before_lift=before_lift) if preview else None
         if parts is None:
-            parts = [(path, brush(event))]
+            parts = [(path, brush(event, solid_ink=self.solid_ink))]
         if "priority" not in event or "pen_id" not in event:
             for piece, paint in parts:
                 canvas.drawPath(piece, paint)

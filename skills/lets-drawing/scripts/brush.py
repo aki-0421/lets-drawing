@@ -1,9 +1,11 @@
 """Convert drawing actions to Skia paths and paints in document coordinates."""
 
 import math
+from dataclasses import replace
 
+import numpy as np
 import skia
-from brush_presets import preset
+from brush_presets import paper_ink, preset
 from fontTools.svgLib.path import parse_path
 from pigment import textured
 from PIL import ImageColor
@@ -30,6 +32,26 @@ class _Pen:
 
     def endPath(self):
         pass
+
+
+def stroke_radii(mark, xy, distance, pressure):
+    """Project the nib across the path for clearance and overlap checks."""
+    profile = pressure or (1, 1)
+    radii = (
+        mark["width"]
+        * 0.5
+        * np.interp(distance, np.linspace(0, distance[-1], len(profile)), profile)
+    )
+    tip = preset(mark.get("brush", "round"))
+    if tip.ratio != 1:
+        angle = math.radians(mark.get("angle", tip.angle))
+        dx, dy = np.gradient(xy, axis=0).T
+        major = dx * math.sin(angle) - dy * math.cos(angle)
+        minor = dx * math.cos(angle) + dy * math.sin(angle)
+        radii *= np.hypot(major, minor * tip.ratio) / np.maximum(
+            np.hypot(dx, dy), 1e-10
+        )
+    return radii
 
 
 def _cap(outline, point, tip, angle):
@@ -141,8 +163,10 @@ def _color(value):
     return skia.ColorSetARGB(a, r, g, b)
 
 
-def brush(event):
+def brush(event, *, solid_ink=False):
     tip = preset(event.get("brush", "round"))
+    if solid_ink and paper_ink(event):
+        tip = replace(tip, grain=0, pattern="", flow=1, softness=0)
     paint = skia.Paint(AntiAlias=tip.cap != "pixel")
     width = event.get("width", event.get("guide_width"))
     if (
@@ -183,7 +207,7 @@ def brush(event):
     paint.setAlpha(round(paint.getAlpha() * event["opacity"] * tip.flow))
     if event["erase"]:
         paint.setBlendMode(skia.BlendMode.kDstOut)
-    sigma = brush_blur(event)
+    sigma = brush_blur(event, tip)
     if sigma:
         paint.setMaskFilter(
             skia.MaskFilter.MakeBlur(skia.BlurStyle.kNormal_BlurStyle, sigma)
@@ -191,6 +215,6 @@ def brush(event):
     return paint
 
 
-def brush_blur(event):
-    tip = preset(event.get("brush", "round"))
+def brush_blur(event, tip=None):
+    tip = tip or preset(event.get("brush", "round"))
     return math.hypot(event["blur"], tip.softness * event.get("width", 0))

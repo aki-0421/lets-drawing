@@ -4,29 +4,50 @@ import base64
 
 import cv2
 import numpy as np
+from brush_presets import paper_ink
+from merge import layer_names
 from PIL import Image, ImageDraw
 from render import Renderer, rgba
+
+
+def _channels(drawing, names, *, solid_ink=False):
+    render = Renderer(drawing, solid_ink=solid_ink).advance()
+    for name in names:
+        layer = render.layers[name]
+        x, y, r, b = layer.bounds
+        ink = np.asarray(rgba(layer.image()).getchannel("A"))
+        yield layer, np.s_[y:b, x:r], ink
 
 
 class Regions:
     def __init__(self, drawing, lines, *, close=1, threshold=75):
         # Combine the requested ink silhouettes, including hidden gap guides.
         self.drawing = drawing
-        render = Renderer(drawing).advance()
-        barrier = np.zeros((drawing.height, drawing.width), np.uint8)
-        self.visible_ink = set()
-        visible = np.zeros_like(barrier)
+        names = set()
         for line in lines:
             if line.drawing is not drawing:
                 raise ValueError("Expected an ink layer of this drawing")
-            layer = render.layers[line.name]
-            x, y, r, b = layer.bounds
-            ink = np.asarray(rgba(layer.image()).getchannel("A"))
-            np.maximum(barrier[y:b, x:r], ink, out=barrier[y:b, x:r])
+            names.add(line.name)
+        merged = layer_names(drawing.events)
+        textured = any(
+            paper_ink(e) and merged.get(e["layer"], e["layer"]) in names
+            for e in drawing.events
+        )
+        barrier = np.zeros((drawing.height, drawing.width), np.uint8)
+        self.visible_ink = set()
+        visible = np.zeros_like(barrier)
+        for layer, box, ink in _channels(drawing, names):
+            if not textured:
+                np.maximum(barrier[box], ink, out=barrier[box])
             if layer.visible and layer.opacity > 0:
                 self.visible_ink.add(layer.name)
-                np.maximum(visible[y:b, x:r], ink, out=visible[y:b, x:r])
+                np.maximum(visible[box], ink, out=visible[box])
         self.ink_alpha = Image.fromarray(visible)
+        if textured:
+            # Keep the textured inspection image, but use the same trimmed nib
+            # without paper skips to label buckets. Never join open endpoints.
+            for _, box, ink in _channels(drawing, names, solid_ink=True):
+                np.maximum(barrier[box], ink, out=barrier[box])
         barrier = (barrier >= threshold).astype(np.uint8)
         if close:
             kernel = cv2.getStructuringElement(

@@ -6,6 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from bezier import samples
+from brush import stroke_radii
 from drawing import Drawing
 from overlap import _controls, remove_interval
 
@@ -31,12 +32,8 @@ def layer_names(events):
 
 def _samples(mark, visible):
     c = _controls(mark)
-    width = mark["width"]
     ts, xy, arc = samples(c)
-    profile = mark.get("pressure") or [1, 1]
-    radii = (
-        width * 0.5 * np.interp(arc / arc[-1], np.linspace(0, 1, len(profile)), profile)
-    )
+    radii = stroke_radii(mark, xy, arc, mark.get("pressure"))
     for a, b in visible:
         i, j = np.searchsorted(ts, [a, b])
         j = min(len(ts), j + 1)
@@ -137,7 +134,7 @@ class InkMerge:
         key = mark["pen_id"]
         if key not in self.bounds:
             spans = _controls(mark).reshape(-1, 2)
-            pad = mark["width"] * 0.5 + 0.2
+            pad = mark["width"] * max(mark.get("pressure") or [1]) * 0.5 + 0.2
             self.bounds[key] = (
                 *map(float, spans.min(axis=0) - pad),
                 *map(float, spans.max(axis=0) + pad),
