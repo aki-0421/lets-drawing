@@ -12,6 +12,7 @@ import batch
 import cleanup
 import flat_guide
 import ink_check
+import ink_style
 import light_guide
 import merge
 import objects
@@ -37,6 +38,23 @@ def read_source(path):
 
 
 def preview(art, args):
+    if not args.try_widths:
+        return _preview(art, args)
+    if not any("nominal_width" in e for e in art.events[: args.until]):
+        raise ValueError(
+            "No adjustable ink. Use ink_style and omit fixed width on trial strokes"
+        )
+    for i, factor in enumerate(args.try_widths):
+        panel = _preview(ink_style.trial(art, factor), args)
+        if i == 0:
+            strip = Image.new(
+                "RGBA", (panel.width * len(args.try_widths), panel.height)
+            )
+        strip.paste(panel, (i * panel.width, 0))
+    return strip
+
+
+def _preview(art, args):
     if args.compare and args.until is None and not (args.hide or args.hide_folder):
         raise ValueError(
             "Specify --until, --hide or --hide-folder for the left side of the comparison"
@@ -156,6 +174,13 @@ def main():
             cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
             cmd.add_argument("--paper", help="temporary background color")
             comparison = cmd.add_mutually_exclusive_group()
+            comparison.add_argument(
+                "--try-widths",
+                type=float,
+                nargs="+",
+                metavar="FACTOR",
+                help="compare ink width multipliers in order without changing fixed sizes",
+            )
             comparison.add_argument(
                 "--try-blend",
                 action="append",

@@ -124,12 +124,23 @@ class Drawing:
         self.events = []
         self.anchors = {}
         self.rough_id = None
+        self.ink_style = None
         self._bases = set()
         self._layers = {}
         self._retired = set()
 
     def stage(self, name, weight=1):
         self.events.append({"op": "stage", "name": name, "weight": _positive(weight)})
+
+    def ink_width(self, role="form"):
+        """Reuse the chosen pen sizes for expression and finishing strokes."""
+        from ink_style import ROLES
+
+        if role not in ROLES:
+            raise ValueError(f"Choose a line_role from {ROLES}")
+        if self.ink_style is None:
+            return max(1.0, min(self.width, self.height) / 750)
+        return self.ink_style["widths"][role]
 
     def _base(self, layer):
         if layer is None:
@@ -224,6 +235,8 @@ class Drawing:
         }
         if self.rough_id is not None or self.anchors:
             data.update(anchors=self.anchors, rough_id=self.rough_id)
+        if self.ink_style is not None:
+            data["ink_style"] = self.ink_style
         Path(file).write_text(
             json.dumps(
                 data, ensure_ascii=False, allow_nan=False, separators=(",", ":")
@@ -240,6 +253,7 @@ class Drawing:
         drawing.events = data["events"]
         drawing.anchors = data.get("anchors", {})
         drawing.rough_id = data.get("rough_id")
+        drawing.ink_style = data.get("ink_style")
         for event in drawing.events:
             if event["op"] == "merge":
                 drawing._retire(event["source"])

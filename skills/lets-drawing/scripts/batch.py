@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 import cv2
+import ink_style
 import numpy as np
 from bezier import crossings, fit_run, reviewed_fit, samples
 from curves import path_data, stabilize_points
@@ -14,7 +15,7 @@ from drawing import Drawing
 from junctions import CLEARANCE, Junctions, extend, joined_tip, pen_motion, prepare
 from linework import connect, detect
 from merge import PRIORITIES, Conflict, InkMerge, layer_names
-from overlap import _controls, remove_interval, retrim, trim, visible_curves
+from overlap import _controls, last_cut, remove_interval, retrim, trim, visible_curves
 from PIL import Image, ImageDraw
 from points import check_source, crop_box, enlarge, labels, read_rough
 from render import Renderer
@@ -199,18 +200,45 @@ def _join(art, first, second, spec, parts, near):
     return cuts
 
 
+def _edges(events, mark):
+    cut = last_cut(events, mark["pen_id"])
+    for piece in cut["pieces"] if cut else [mark]:
+        curve = _controls(piece)
+        _, xy, length = samples(curve, 0.2)
+        profile = piece["pressure"] or [1, 1]
+        radius = (
+            mark["width"]
+            / 2
+            * np.interp(length, np.linspace(0, length[-1], len(profile)), profile)
+        )
+        yield curve, xy.astype(np.float32), radius
+
+
+def _clearance(p, r, q, s):
+    if not np.ptp(r) and not np.ptp(s):
+        distance = cv2.batchDistance(p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1)[0]
+        return float(distance.min() - r[0] - s[0])
+    # The closest centerline sample need not have the closest edge for a
+    # taper. Bound the temporary arrays when comparing long pressure strokes.
+    gap = math.inf
+    block = max(1, 262144 // len(q))
+    for i in range(0, len(p), block):
+        x, y = p[i : i + block].T
+        distance = np.hypot(x[:, None] - q[:, 0], y[:, None] - q[:, 1])
+        gap = min(gap, float((distance - r[i : i + block, None] - s).min()))
+        if gap <= 0:
+            break
+    return gap
+
+
 def _separate(art, mark):
     """Measure the two visible contours after any tip trims, before merging."""
     for name in mark["separate"]:
         prior = next(e for e in art.events if e.get("pen_id") == name)
         gap = math.inf
-        for a in visible_curves(art.events, mark):
-            for b in visible_curves(art.events, prior):
-                p, q = (samples(c, 0.2)[1].astype(np.float32) for c in (a, b))
-                distance = cv2.batchDistance(
-                    p, q, cv2.CV_32F, normType=cv2.NORM_L2, K=1
-                )[0]
-                clearance = float(distance.min()) - (mark["width"] + prior["width"]) / 2
+        for a, p, r in _edges(art.events, mark):
+            for b, q, s in _edges(art.events, prior):
+                clearance = _clearance(p, r, q, s)
                 if clearance <= 0 or crossings(a, b):
                     raise ValueError(
                         f"{name} / {mark['pen_id']}: redraw separate edges with a visible gap"
@@ -472,7 +500,8 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
         ink = art.layer(layer_name, folder=item.get("folder", "線画"), below=front)
     if layer_name == "清書用下絵":
         raise ValueError("Draw on a separate ink layer")
-    width = item.get("width", max(1.0, min(art.width, art.height) / 750))
+    role = item.get("line_role", "form")
+    width = ink_style.positive(item.get("width", art.ink_width(role)), "width")
     pressure = item.get("pressure")
     if pressure is not None:
         pressure = list(pressure)
@@ -490,6 +519,10 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     art.events[-1]["pen_id"] = name
     art.events[-1]["motion"] = pen_motion(spans)
     art.events[-1]["priority"] = item["priority"]
+    if art.ink_style is not None:
+        art.events[-1]["line_role"] = role
+        if "width" not in item and role in art.ink_style["nominal"]:
+            art.events[-1]["nominal_width"] = art.ink_style["nominal"][role]
     if "line" in item:
         parent, dot, suffix = item["line"].partition(".")
         art.events[-1]["rough_line"] = parent
@@ -551,6 +584,8 @@ def _stroke(art, item, pages, default_page, runs, shapes, junctions, tip):
     peak = int(np.argmax(errors))
     return {
         "id": name,
+        "width": width,
+        "line_role": role,
         "count": len(points),
         "line": item.get("line"),
         "lines": item.get("lines"),
@@ -587,6 +622,15 @@ def draw_plan(plan, root, allow_merge=False):
             raise ValueError("Use the same threshold for the page and the plan")
     default = next(iter(pages)) if len(pages) == 1 else None
     _start(art, alpha, digest, threshold)
+    checks = {}
+    if "ink_style" in plan or (
+        art.ink_style is None
+        and (
+            "line_role" in plan.get("defaults", {})
+            or any("line_role" in row for row in plan["strokes"])
+        )
+    ):
+        art.ink_style, checks = ink_style.resolve(plan.get("ink_style", {}), art, root)
     assigned = set()
     for group in ("eye_paint", "brow_paint"):
         _defer_face(art, plan, pages, group, assigned)
@@ -728,7 +772,12 @@ def draw_plan(plan, root, allow_merge=False):
                     {"ends": [key, other], "at": xy, "distance": round(distance, 3)}
                 )
                 done.add((key, other))
-    return art, {"fits": fits, "near": near, "occluded": skipped, "merged": merged}
+    report = {"fits": fits, "near": near, "occluded": skipped, "merged": merged}
+    if art.ink_style is not None:
+        report["ink_style"] = art.ink_style
+    if checks:
+        report["samples"] = checks
+    return art, report
 
 
 def batch(args):
@@ -742,6 +791,9 @@ def batch(args):
     ]
     if "base" in plan:
         sources.append(root / plan["base"])
+    style = plan.get("ink_style")
+    if isinstance(style, dict) and "reference" in style:
+        sources.append(ink_style.reference_path(style["reference"], root))
     if any(
         f.resolve()
         in {
@@ -833,6 +885,13 @@ def batch(args):
         [f["id"] for f in report["fits"] if f["max"] > args.tolerance],
     )
     print(f"{len(report['near'])} nearby endpoints; inspect {out / 'fit.json'}")
+    if art.ink_style:
+        print(f"Pen sizes ({art.ink_style['preset']}, px): {art.ink_style['widths']}")
+        for role in report.get("samples", {}):
+            if role not in art.ink_style["measured"]:
+                print(
+                    f"Warning: fewer than two usable {role} samples. Check fit.json and the fallback size."
+                )
 
 
 def register(sub):
