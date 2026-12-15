@@ -2,6 +2,7 @@
 
 import itertools
 import subprocess
+from copy import copy
 from pathlib import Path
 
 import imageio_ffmpeg
@@ -135,12 +136,27 @@ def playback(renderer, offsets):
         yield renderer.advance(end).snapshot(), count
 
 
-def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None):
+def _without_guides(drawing):
+    """Keep layer anchors and all pen events. Drop only underlays and their holds."""
+    guides = {e["layer"] for e in drawing.events if e["op"] == "guide"}
+    guides.difference_update(e["layer"] for e in drawing.events if e["op"] == "paint")
+    replay = copy(drawing)
+    replay.events = [
+        e
+        for e in drawing.events
+        if e["op"] != "guide" and not (e["op"] == "set" and e["layer"] in guides)
+    ]
+    return replay
+
+
+def save_movie(drawing, target, *, fps=12, edge=1920, seconds=None, hide_guides=False):
     if not 1 <= fps <= 60 or edge < 2:
         raise ValueError("Use fps 1..60 and max-edge >= 2")
     frames = None if seconds is None else round(seconds * fps)
     if frames is not None and frames <= 0:
         raise ValueError("Duration must be positive")
+    if hide_guides:
+        drawing = _without_guides(drawing)
     scale = min(1, edge / max(drawing.width, drawing.height))
     r = Renderer(drawing, scale)
     # Stroke length and the number of cubic spans never split a pen action.

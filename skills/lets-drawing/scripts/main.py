@@ -17,6 +17,7 @@ import merge
 import objects
 import points
 import pose_refs
+import stroke_check
 from drawing import MODES, Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
@@ -173,6 +174,11 @@ def main():
             size.add_argument("--zoom", type=float)
             size.add_argument("--max-edge", type=int)
         if action == "timelapse":
+            cmd.add_argument(
+                "--hide-guides",
+                action="store_true",
+                help="omit rough underlays and their holds from the movie only",
+            )
             cmd.add_argument("--fps", type=int, default=12)
             cmd.add_argument("--max-edge", type=int, default=1920)
             cmd.add_argument(
@@ -189,6 +195,7 @@ def main():
     batch.register(sub)
     cleanup.register(sub)
     ink_check.register(sub)
+    stroke_check.register(sub)
     args = parser.parse_args()
     if args.command == "compose":
         return objects.compose(args)
@@ -221,6 +228,21 @@ def main():
             if not valid:
                 parser.error("--try-blend opacity must be a number between 0 and 1")
     art = read_source(args.source)
+    if args.command == "stroke-check":
+        return stroke_check.check(art, args)
+    if args.command in ("export", "timelapse"):
+        report, _ = stroke_check.inspect(art)
+        if report["issues"]:
+            first = report["issues"][0]
+            message = (
+                f"Ink layer {first['layer']} at event {first['event']}: "
+                f"{', '.join(first['reasons'])}. Use open batch strokes, trim at "
+                "intersections and fill on a separate base. Run stroke-check for details."
+            )
+            if args.source.suffix == ".py":
+                parser.error(message)
+            # Keep saved histories replayable while repairing the recipe.
+            print(f"Warning: {message}", file=sys.stderr)
     if args.command == "cleanup":
         return cleanup.cleanup(art, args)
     if args.command == "info" and args.layers:
@@ -289,7 +311,12 @@ def main():
                 preview(art, args).save(file, icc_profile=SRGB)
             else:
                 w, h, count = save_movie(
-                    art, file, fps=args.fps, edge=args.max_edge, seconds=args.seconds
+                    art,
+                    file,
+                    fps=args.fps,
+                    edge=args.max_edge,
+                    seconds=args.seconds,
+                    hide_guides=args.hide_guides,
                 )
                 print(f"{w}x{h}, {count} frames at {args.fps} fps")
             file.replace(out)
