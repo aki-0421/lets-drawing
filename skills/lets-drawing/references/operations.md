@@ -9,7 +9,7 @@
 例では既存の「髪線」が線画の最下層。`left` と `right` は毛先で交わる2筆、`root` は根元で両方につながる既存の境界線を表す。3筆の見えている区間で囲まれた面を塗る。実際の履歴の層名、筆ID、原寸座標に置き換える。多くの房をまたぐ地色は[領域の塗り分け](inking.md#塗り分け)を使う。
 
 ```python
-from drawing import Drawing, linear
+from drawing import Drawing
 
 art = Drawing.load("ink/last/ink.json")
 ink = art["髪線"]
@@ -19,17 +19,16 @@ hair.fill_contour(["left", "right", "root"], "#ed95ab")
 art.stage("影", weight=2)
 shadow = art.layer("髪・投影", below=ink, folder="影/髪", mask_from=hair,
                    mode="multiply", opacity=.32)
-shadow.stroke("M110 257 C177 316 190 433 145 536",
-              linear((126, 302), (149, 536), "#ce6588", "#ce658840"),
-              68, pressure=[.4, 1, .85, .05])
+shadow.stroke("M110 257 C177 316 190 433 145 536", "#ce6588", 68,
+              pressure=[.4, 1, .85, .05])
 shadow.mask("M135 289 C166 349 171 404 152 448", 27,
             pressure=[.1, 1, .16], opacity=.8)
-shadow.soften("M179 475 Q154 516 145 536", 32, sigma=5, pressure=[.15, 1, .5])
+
 art.stage("光", weight=2)
 glow = art.layer("髪・反射", below=ink, folder="光/髪", mask_from=hair,
-                 mode="screen", opacity=.6)
+                 mode="normal", opacity=.56)
 glow.stroke("M202 290 Q247 269 296 285", "#ffd7bb", 24,
-            pressure=[.05, 1, .65, .1], blur=2)
+            pressure=[.05, 1, .65, .1])
 glow.mask("M253 266 Q258 279 257 298", 9, pressure=[1, .5, .04])
 ```
 
@@ -38,7 +37,7 @@ glow.mask("M253 266 Q258 279 257 298", 9, pressure=[1, .5, .04])
 - `ink.set(visible=False)`、`shadow.set(opacity=.4, mode="multiply")`、`hair.move(below=ink)`。移動は下地と配下を一緒に。`move()` で一番上。使用できる26種類のモードと部位別の試し値は[レイヤーブレンド](blending.md)を参照。
 - 着彩や仕上げ用の `stroke(パス, 色, 太さ)` は丸端。筆圧指定時は経路長に沿って等間隔の倍率を補間する。抜きは `pressure=[.8,1,1,.75,.05]` など。一本の線に一回呼ぶ。`fill(パス, 色)` は影や光などの色面用。偶奇規則で穴も表現できる。`ellipse(中心x, 中心y, 半径x, 半径y, 色)`、`wash(色)` は楕円と全面塗り。
 - 各操作の `opacity=0..1` は一筆の濃さ、`blur=数値` はぼかしの σ、`erase=True` はそのレイヤーの透明度を削る。色は `#RRGGBB`、`#RRGGBBAA`、`linear(始点, 終点, 色1, 色2, ...)`、`radial(中心, 半径, 色1, 色2, ...)`。筆圧と不透明度を分ける。
-- **塗った後に縁の一部だけをぼかす**ときは、上の `shadow.soften` のように境界をまたいでなぞる。幅と `sigma`（周囲から色を混ぜる距離の目安）は原寸px。まず幅を σ の6倍程度にし、筆圧で効く範囲を絞る。強さは `opacity`。同じ層の既存の色と透明度だけが変わり、後続の筆、別の層、マスクには効かない。マスクで作った切れ目の縁には `mask(..., blur=...)` を使う。
+- `blur`、`linear`、`radial`、`soften` は任意。標準の影や艶は単色と筆圧から始める。見本で一部だけ影の縁が溶けていたら、例えば `shadow.soften("M179 475 Q154 516 145 536", 32, sigma=5, pressure=[.15, 1, .5])` でその区間をなぞる。幅と `sigma` は原寸px。強さは `opacity`。同じ層の既存の色と透明度だけが変わり、後続の筆、別の層、マスクには効かない。マスクで作った切れ目の縁には `mask(..., blur=...)` を使える。
 - `art = Drawing.load("final/art.json")` からの追記も可能。`art["髪"]` で既存層を取り出す。元の線や塗りを直すなら、レシピの該当の一筆を変更し、後続の塗り分けを再確認する。修正前の履歴は別名で残す。
 
 ## フォルダーとマスク
@@ -47,7 +46,7 @@ glow.mask("M253 266 Q258 279 257 298", 9, pressure=[1, .5, .04])
 - [工程別のレイヤーツリー](layers.md)を先に決める。各フォルダは連続して積む。同じ工程に戻って描くときは既存の層を参照し、新しい層が必要なら同じフォルダ内に追加する。
 - `mask_from=hair` は現在の下地の不透明な範囲を新しい層の編集可能なマスクに写す。`mask_exclude=[hand]` で手前の層の範囲を抜ける。どちらにも描画済みの下地を渡す。`clip` とは併用しない。
 - `layer.mask(path, width, pressure=[...])` でマスクに一筆入れて隠す。`width` を省くと閉じた範囲を隠す。濃度は `opacity`。元の色の筆と別々に編集でき、マスクも一筆ずつ再生される。`reveal=True` はその場所のマスクを白く塗る。`mask_from` の外や `mask_exclude` で抜いた所にも色が戻り得るので、境界付近では削った筆を修正する。
-- `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。色影は通常と乗算を比較する。グラデーションは曲面や光の減衰に合わせて筆の中で使える。[塗りの例](painting.md)で、面の中の濃淡と縁のぼかしを描き分ける。
+- `linear_burn` は焼き込み（リニア）、`linear_dodge` は覆い焼き（リニア）・加算。色影は通常と乗算を比較する。[塗りの例](painting.md)に従い、明部に地色を残す。
 
 ## 影と光の形を検査する
 
