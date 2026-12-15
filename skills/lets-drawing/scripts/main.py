@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import batch
+import brush_library
 import cleanup
 import flat_guide
 import ink_check
@@ -20,6 +21,7 @@ import paint_check
 import points
 import pose_refs
 import stroke_check
+from brush_presets import PRESETS
 from drawing import MODES, Drawing
 from export import SRGB, save_movie, save_psd
 from PIL import Image, ImageOps
@@ -44,7 +46,9 @@ def preview(art, args):
         return strip
 
     # The reference occupies one panel regardless of the number of trials.
-    count = len(args.try_widths or ()) or (1 + len(args.try_blend or ()) + args.compare)
+    count = len(args.try_widths or args.try_brushes or ()) or (
+        1 + len(args.try_blend or ()) + args.compare
+    )
     width, height = strip.width // count, strip.height
     with Image.open(args.reference) as source:
         ref = ImageOps.exif_transpose(source)
@@ -64,18 +68,22 @@ def preview(art, args):
 
 
 def _trials(art, args):
-    if not args.try_widths:
-        return _preview(art, args)
-    if not any("nominal_width" in e for e in art.events[: args.until]):
-        raise ValueError(
-            "No adjustable ink. Use ink_style and omit fixed width on trial strokes"
-        )
-    for i, factor in enumerate(args.try_widths):
-        panel = _preview(ink_style.trial(art, factor), args)
-        if i == 0:
-            strip = Image.new(
-                "RGBA", (panel.width * len(args.try_widths), panel.height)
+    if args.try_brushes:
+        if not any("pen_id" in e for e in art.events[: args.until]):
+            raise ValueError("Brush trials require ink strokes recorded by batch")
+        options, trial = args.try_brushes, ink_style.brush_trial
+    elif args.try_widths:
+        if not any("nominal_width" in e for e in art.events[: args.until]):
+            raise ValueError(
+                "No adjustable ink. Use ink_style and omit fixed width on trial strokes"
             )
+        options, trial = args.try_widths, ink_style.trial
+    else:
+        return _preview(art, args)
+    for i, option in enumerate(options):
+        panel = _preview(trial(art, option), args)
+        if i == 0:
+            strip = Image.new("RGBA", (panel.width * len(options), panel.height))
         strip.paste(panel, (i * panel.width, 0))
     return strip
 
@@ -216,6 +224,13 @@ def main():
             cmd.add_argument("--paper", help="temporary background color")
             comparison = cmd.add_mutually_exclusive_group()
             comparison.add_argument(
+                "--try-brushes",
+                nargs="+",
+                choices=PRESETS,
+                metavar="NAME",
+                help="compare brush tips on batch ink with the same recorded pressure",
+            )
+            comparison.add_argument(
                 "--try-widths",
                 type=float,
                 nargs="+",
@@ -263,7 +278,10 @@ def main():
     ink_check.register(sub)
     stroke_check.register(sub)
     paint_check.register(sub)
+    brush_library.register(sub)
     args = parser.parse_args()
+    if args.command == "brushes":
+        return brush_library.show(args)
     if args.command == "preview":
         if args.reference_crop and not args.reference:
             parser.error("--reference-crop requires --reference")
