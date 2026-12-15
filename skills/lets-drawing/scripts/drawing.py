@@ -69,7 +69,8 @@ class Layer:
             **({"on_mask": True} if on_mask else {}),
         )
 
-    def stroke(self, path, color, width, *, pressure=None, stabilize=0, **style):
+    @staticmethod
+    def _stroke(path, width, pressure, stabilize=0):
         if path.lower().count("m") != 1:
             raise ValueError(
                 "Record each pen-down stroke separately with one move command"
@@ -82,13 +83,24 @@ class Layer:
                 sample_path(centerline({"path": path})), stabilize=stabilize
             )
         if pressure is not None and (
-            len(pressure) < 2 or min(pressure) < 0 or max(pressure) == 0
+            len(pressure) < 2
+            or any(not math.isfinite(p) or p < 0 for p in pressure)
+            or max(pressure) == 0
         ):
             raise ValueError("Use at least two nonnegative pressure samples")
-        self._paint(
-            {"path": path, "width": _positive(width), "pressure": pressure},
-            color,
-            **style,
+        return {"path": path, "width": _positive(width), "pressure": pressure}
+
+    def stroke(self, path, color, width, *, pressure=None, stabilize=0, **style):
+        self._paint(self._stroke(path, width, pressure, stabilize), color, **style)
+
+    def soften(self, path, width, *, sigma, pressure=None, opacity=1):
+        """Blend existing paint with a blurred copy along a feathered stroke."""
+        self._record(
+            "soften",
+            **self._stroke(path, width, pressure),
+            sigma=_positive(sigma),
+            opacity=_opacity(opacity),
+            blur=width / 8,
         )
 
     def fill(self, path, color, **style):

@@ -175,7 +175,7 @@ class Renderer:
         self.bounds = {}
         self.cursor = 0
         for index, e in enumerate(drawing.events):
-            if e["op"] not in ("paint", "guide"):
+            if e["op"] not in ("paint", "guide", "soften"):
                 continue
             if "width" in e:
                 visible = centerline(e)
@@ -256,7 +256,38 @@ class Renderer:
         else:
             self._draw_path(layer, canvas, index, path, event)
 
+    def _soften(self, layer, box, path, event):
+        if not box or not event["opacity"]:
+            return
+        # Read beyond the stroke so the edge of the tile never becomes a seam.
+        sigma = event["sigma"] * self.scale
+        pad = math.ceil(4 * sigma)
+        x, y, r, b = box
+        x, y, r, b = intersect(layer.bounds, (x - pad, y - pad, r + pad, b + pad))
+        rect = skia.IRect.MakeXYWH(x - layer.left, y - layer.top, r - x, b - y)
+        original = layer.surface.makeImageSnapshot(rect)
+        tile = skia.Surface(r - x, b - y)
+        blur = skia.ImageFilters.Blur(sigma, sigma, skia.TileMode.kClamp)
+        tile.getCanvas().drawImage(original, 0, 0, paint=skia.Paint(ImageFilter=blur))
+
+        # Interpolate premultiplied pixels, including alpha. Source-over would
+        # darken translucent paint and could never soften an opaque edge inward.
+        matrix = skia.Matrix.Translate(x, y)
+        matrix.postScale(1 / self.scale, 1 / self.scale)
+        shader = skia.Shaders.Lerp(
+            event["opacity"],
+            original.makeShader(localMatrix=matrix),
+            tile.makeImageSnapshot().makeShader(localMatrix=matrix),
+        )
+        paint = brush(dict(event, color="#fff", opacity=1, erase=False))
+        paint.setShader(shader)
+        paint.setBlendMode(skia.BlendMode.kSrc)
+        layer.surface.getCanvas().drawPath(path, paint)
+
     def _draw_path(self, layer, canvas, index, path, event, *, before_lift=False):
+        if event["op"] == "soften":
+            self._soften(layer, self.paths[index][1], path, event)
+            return
         preview = self.pen_previews.get(index)
         parts = preview.paths(self.cursor, before_lift=before_lift) if preview else None
         if parts is None:
@@ -328,7 +359,7 @@ class Renderer:
             return
         layer = self.layers[name]
         damage = layer.bounds
-        if op in ("paint", "guide"):
+        if op in ("paint", "guide", "soften"):
             _, damage = self.paths[index]
             self._paint(layer, index, event)
             self.painted.setdefault(name, []).append(index)

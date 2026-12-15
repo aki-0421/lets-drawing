@@ -266,7 +266,7 @@ class InkMerge:
                 state[name] = e.copy()
             elif e["op"] == "set" and e["layer"] == name:
                 state[name].update(e)
-            elif e["op"] in ("paint", "guide"):
+            elif e["op"] in ("paint", "guide", "soften"):
                 if "pen_id" not in e:
                     raise ValueError("Only point-batch ink can be combined")
                 groups[name].append(e)

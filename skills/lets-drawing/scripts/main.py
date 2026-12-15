@@ -300,7 +300,7 @@ def main():
                     "marks": Counter(
                         names.get(e["layer"], e["layer"])
                         for e in art.events
-                        if e["op"] == "paint"
+                        if e["op"] in ("paint", "soften")
                     ),
                     "merges": [
                         [i, e["source"], e["layer"], e["priority"]]
