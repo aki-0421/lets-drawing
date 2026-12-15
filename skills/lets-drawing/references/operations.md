@@ -62,6 +62,21 @@ node "$S/scripts/run.mjs" paint-check art.py -o review/hair --crop 120 80 420 36
 - 既定のフォルダは `影`、`光`、`線画`。異なる構成なら `info --layers` で確かめ、上記の指定や `--ink-folder` で配下を含めて選ぶ。影だけの段階では光の欄は黒一色になる。`--crop` は原寸で x y 幅 高さ、`--max-edge` は各欄の長辺の上限。
 - `report.json` には隠した線画層と、影・光の表示中の下地ごとにマスク元と操作数が残る。集計は切り抜きに関係なく各層全体。`fill` は面、`stroke` は線、`mask_cut` はマスクの削り。`gradient` と `blur` は他の筆にも重複して数え、塗った後のぼかしは `soften` として数える。部位をまたいで同じ形が続いたら、該当層とマスク元を特定して[塗りの工程](painting.md)に戻る。
 
+## 塗りの見本と加筆前後を並べる
+
+1影の直後に `art.stage("加筆")` を入れておくと、`info` の `stages` に加筆を始める直前のイベント件数が出る。例の `320` をその件数に、両方の切り抜き範囲を実際の見本と作品に合わせる。
+
+```sh
+node "$S/scripts/run.mjs" info art.py
+node "$S/scripts/run.mjs" preview art.py -o review/face-style.png \
+  --reference inputs/style.jpg --reference-crop 210 160 600 500 \
+  --crop 480 320 960 800 --compare --until 320 --paper '#ffffff' --max-edge 600
+```
+
+左から見本、1影、現在の絵。`--compare --until 320` を外すと見本と現在の絵の2枚になる。見本は一番左の一枠に縦横比を保って収める。`--reference-crop` は見本の表示方向で測った原寸の x y 幅 高さ、`--crop` は作品の原寸。同じ縦横比で、目から顎までの距離や前髪の幅がそろうように切り抜く。余白や人物の大きさが異なる全体図だけで判断しない。
+
+`--gray`、`--mirror`、`--paper` は全ての欄に効く。線幅やブレンドの試し塗りにも見本を添えられる。見本が入るのは検査用プレビューのみ。作品のレイヤー、履歴、納品物にこの比較画像を使わない。
+
 ## 表示と書き出し
 
 ```sh

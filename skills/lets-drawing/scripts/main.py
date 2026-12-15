@@ -39,6 +39,31 @@ def read_source(path):
 
 
 def preview(art, args):
+    strip = _trials(art, args)
+    if not args.reference:
+        return strip
+
+    # The reference occupies one panel regardless of the number of trials.
+    count = len(args.try_widths or ()) or (1 + len(args.try_blend or ()) + args.compare)
+    width, height = strip.width // count, strip.height
+    with Image.open(args.reference) as source:
+        ref = ImageOps.exif_transpose(source)
+        if args.reference_crop:
+            ref = ref.crop(points.crop_box(ref.size, args.reference_crop))
+        ref = ref.convert("RGBA")
+
+    scale = min(width / ref.width, height / ref.height)
+    size = tuple(max(1, round(n * scale)) for n in ref.size)
+    ref = ref.resize(size, Image.Resampling.LANCZOS)
+    panel = Image.new("RGBA", (width, height))
+    panel.paste(ref, ((width - ref.width) // 2, (height - ref.height) // 2))
+    result = Image.new("RGBA", (width + strip.width, height))
+    result.paste(_appearance(panel, args))
+    result.paste(strip, (width, 0))
+    return result
+
+
+def _trials(art, args):
     if not args.try_widths:
         return _preview(art, args)
     if not any("nominal_width" in e for e in art.events[: args.until]):
@@ -121,6 +146,19 @@ def transform(image, args):
     if args.crop:
         x, y, w, h = args.crop
         image = image.crop((x, y, x + w, y + h))
+    image = _appearance(image, args)
+    scale = args.zoom or 1
+    if args.max_edge:
+        scale = min(1, args.max_edge / max(image.size))
+    if scale != 1:
+        image = image.resize(
+            tuple(max(1, round(n * scale)) for n in image.size),
+            Image.Resampling.LANCZOS,
+        )
+    return image
+
+
+def _appearance(image, args):
     if args.paper:
         bg = Image.new("RGBA", image.size, args.paper)
         image = Image.alpha_composite(bg, image)
@@ -130,14 +168,6 @@ def transform(image, args):
         image = gray
     if args.mirror:
         image = ImageOps.mirror(image)
-    scale = args.zoom or 1
-    if args.max_edge:
-        scale = min(1, args.max_edge / max(image.size))
-    if scale != 1:
-        image = image.resize(
-            tuple(max(1, round(n * scale)) for n in image.size),
-            Image.Resampling.LANCZOS,
-        )
     return image
 
 
@@ -173,6 +203,16 @@ def main():
                 help="temporarily hide a folder and its subfolders, repeatable",
             )
             cmd.add_argument("--crop", type=int, nargs=4, metavar=("X", "Y", "W", "H"))
+            cmd.add_argument(
+                "--reference", type=Path, help="show a style reference on the left"
+            )
+            cmd.add_argument(
+                "--reference-crop",
+                type=int,
+                nargs=4,
+                metavar=("X", "Y", "W", "H"),
+                help="crop the reference in its own upright pixel coordinates",
+            )
             cmd.add_argument("--paper", help="temporary background color")
             comparison = cmd.add_mutually_exclusive_group()
             comparison.add_argument(
@@ -224,6 +264,11 @@ def main():
     stroke_check.register(sub)
     paint_check.register(sub)
     args = parser.parse_args()
+    if args.command == "preview":
+        if args.reference_crop and not args.reference:
+            parser.error("--reference-crop requires --reference")
+        if args.reference and args.reference.resolve() == args.out.resolve():
+            parser.error("Choose a preview output separate from --reference")
     if args.command == "compose":
         return objects.compose(args)
     if args.command == "sheet":
