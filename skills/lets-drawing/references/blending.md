@@ -78,8 +78,9 @@
 ```python
 shine = art.layer("髪・反射", below=ink, folder="光/髪", mask_from=hair,
                   mode="screen", opacity=.22)
-shine.fill("M220 195 Q282 158 363 189 Q335 186 312 193 L306 183 Q265 180 220 195 Z", "#db98ad")
-shine.mask("M275 159 Q275 179 268 192 L280 183 L286 157 Z")
+shine.stroke("M220 195 C250 166 316 165 363 189", "#db98ad", 22,
+             pressure=[.08, .9, 1, .4, .05])
+shine.mask("M275 157 Q276 176 268 194", 13, pressure=[1, .6, .06])
 ```
 
 ```sh
