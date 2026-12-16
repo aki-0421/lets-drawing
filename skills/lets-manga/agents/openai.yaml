@@ -1,0 +1,4 @@
+interface:
+  display_name: "漫画を描く"
+  short_description: "物語のアイデア出しからネーム、コマ割り、セリフと漫画原稿の仕上げまで"
+  default_prompt: "$lets-manga を使って、短い漫画の着想を練り、ネームと原稿を作成してください。"

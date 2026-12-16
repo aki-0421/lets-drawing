@@ -1,6 +1,6 @@
 ---
 title: 作画と配布の動作検証
-description: 作画スキルを単独で導入し、ブラシの質感と選択、線画と着彩の検査、PSD・PNG・動画の整合性を検証する手順。
+description: イラストと漫画のスキルを導入し、ブラシの質感と選択、線画と着彩の検査、PSD・PNG・動画の整合性を検証する手順。
 updated: 2026-12-16
 read_when:
   - 描画や書き出しの実装、依存ライブラリを変更したとき
@@ -11,9 +11,9 @@ read_when:
 
 ## 開発用と配布用の確認
 
-`skills/` には配布する `lets-drawing`、`dev-skills/` には文書管理に使う `agent-docs` を置く。`.agents/skills/` と `.claude/skills/` から、それぞれの実体を参照できることを確認する。
+`skills/` には配布する `lets-drawing` と `lets-manga`、`dev-skills/` には文書管理に使う `agent-docs` を置く。`.agents/skills/` と `.claude/skills/` から、それぞれの実体を参照できることを確認する。
 
-リポジトリのルートから次のコマンドを実行する。配布候補が `lets-drawing` のみであることを確認し、空の作業先へコピーしたスキルを起動する。
+リポジトリのルートから次のコマンドを実行する。配布候補が上記の2つだけであることを確認し、空の作業先へコピーした漫画スキルから作画スキルを参照できるか確かめる。
 
 ```sh
 root="$PWD"
@@ -22,10 +22,14 @@ sandbox=$(mktemp -d "$root/.context/tmp/install.XXXXXX")
 (
   cd "$sandbox" || exit 1
   npx --yes skills add "$root" --list --full-depth
-  npx --yes skills add "$root" --skill lets-drawing -a codex --copy -y
+  npx --yes skills add "$root" --skill lets-drawing lets-manga -a codex --copy -y
+  test -f .agents/skills/lets-manga/SKILL.md
+  test -f .agents/skills/lets-manga/../lets-drawing/SKILL.md
   node .agents/skills/lets-drawing/scripts/run.mjs --help
 )
 ```
+
+単独導入も別々の空ディレクトリで試す。`lets-drawing` は漫画用のファイルに依存せずに起動でき、`lets-manga` は企画・脚本・文字ネームまでを作画環境なしで進められることを確認する。
 
 ## 回帰テスト
 
