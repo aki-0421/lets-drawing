@@ -42,7 +42,7 @@ npx skills add aki-0421/lets-drawing --skill lets-drawing
 
 ## 漫画を作る
 
-企画や文字ネームの相談には `lets-manga` だけで使えます。原稿まで描く場合は、作品フォルダに両方を入れてください。
+企画や文字ネームの相談には `lets-manga` だけで対応できます。原稿まで描く場合は、作品フォルダに両方を入れてください。
 
 ```sh
 npx skills add aki-0421/lets-drawing --skill lets-drawing lets-manga
