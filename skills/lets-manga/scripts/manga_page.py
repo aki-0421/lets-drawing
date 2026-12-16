@@ -3,6 +3,8 @@
 import math
 import unicodedata
 
+import skia
+from brush import geometry
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.teePen import TeePen
@@ -89,9 +91,11 @@ class MangaPage:
             self.panels[key] = tuple(box)
             self.balloons[key] = []
         self.font = TTFont(font, fontNumber=font_index) if font is not None else None
-        if self.font:
+        if self.font is not None:
             self.glyphs = self.font.getGlyphSet()
             self.cmap = self.font.getBestCmap()
+            if not self.cmap:
+                raise ValueError("Use a font with a Unicode character map")
             self.vertical_forms = _vertical_forms(self.font)
 
     def frames(self, *, ink="#141414", paper="#ffffff"):
@@ -117,6 +121,8 @@ class MangaPage:
         metrics = self.font["hhea"]
         baseline = (metrics.ascent + metrics.descent) * scale / 2
         pad = size * 0.25 + self.weight / 2
+        # Center the block, keeping the first character of every column level.
+        first_row = cy - max(map(len, lines)) * size / 2
         commands = []
         for i, line in enumerate(lines):
             names = []
@@ -131,7 +137,7 @@ class MangaPage:
             for j, (name, advance) in enumerate(zip(names, advances, strict=True)):
                 if vertical:
                     left = cx - offset - advance / 2
-                    top = cy + (j - len(line) / 2) * size
+                    top = first_row + j * size
                     origin = (
                         self.font["VORG"][name] * scale
                         if "VORG" in self.font
@@ -181,18 +187,21 @@ class MangaPage:
         if not _inside(box, area, self.weight * 1.5):
             raise ValueError(f"{panel}: balloon outside frame")
         earlier = self.balloons[panel]
-        if any(_overlap(box, other) for other in earlier):
-            raise ValueError(f"{panel}: overlapping balloon boxes")
         if tail is not None:
             if caption:
                 raise ValueError("Captions cannot have tails")
             if not _inside((*tail, 1, 1), area, self.weight * 1.5):
                 raise ValueError(f"{panel}: tail outside frame")
         shape = _rect(box) if caption else _oval(box, tail)
+        # Test the actual silhouettes, including tails and empty oval corners.
+        outline = geometry({"path": shape})
+        for number, other in enumerate(earlier, 1):
+            if not skia.Op(outline, other, skia.PathOp.kIntersect_PathOp).isEmpty():
+                raise ValueError(f"{panel}: overlapping balloon or tail with #{number}")
         letters = self._lettering(text, size, box, vertical, not caption)
         key = f"{panel}・{len(earlier) + 1:02}"
         bubble = self.art.layer(key + "・枠", folder="フキダシ/" + panel)
         bubble.fill(shape, paper)
         bubble.stroke(shape, ink, self.weight * 0.65, brush="round")
         self.art.layer(key + "・文字", folder="写植/" + panel).fill(letters, ink)
-        earlier.append(tuple(box))
+        earlier.append(outline)

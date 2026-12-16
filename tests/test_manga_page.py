@@ -100,6 +100,28 @@ def test_vertical_alternate_and_multiple_balloons(font):
     assert art["c・02・文字"]
 
 
+def test_short_first_column_starts_level_with_longer_reply(font):
+    art = Drawing(180, 200)
+    page = MangaPage(art, {"a": (0, 0, 180, 200)}, font=font)
+    page.say("a", (10, 10, 160, 180), "猫\n雨雨雨", size=32)
+    image = Renderer(art).advance().preview()
+    assert image.getpixel((110, 68))[0] == image.getpixel((70, 68))[0] == 20
+    assert image.getpixel((110, 100))[0] == 255
+
+
+def test_tail_crossing_fails_before_paint_and_empty_corners_are_allowed(font):
+    art = Drawing(400, 300)
+    page = MangaPage(art, {"a": (0, 0, 400, 300)}, font=font)
+    page.say("a", (20, 20, 100, 100), "猫", size=24, tail=(290, 255))
+    before = len(art.events)
+    with pytest.raises(ValueError, match="overlapping balloon or tail"):
+        page.say("a", (280, 20, 100, 100), "猫", size=24, tail=(110, 255))
+    assert len(art.events) == before
+    # These ovals have overlapping bounding boxes, but their outlines are clear.
+    page.say("a", (280, 20, 100, 100), "雨", size=24)
+    page.say("a", (190, 88, 100, 100), "雨", size=24)
+
+
 @pytest.mark.parametrize(
     "panels",
     [
